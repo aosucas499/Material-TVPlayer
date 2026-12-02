@@ -1,0 +1,626 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  CalendarDays,
+  Download,
+  Film,
+  Server,
+  Settings,
+  Smartphone,
+  Tv,
+  WifiOff,
+} from 'lucide-react';
+import { AndroidInstallModal } from './components/AndroidInstallModal';
+import { ChannelListView } from './components/ChannelListView';
+import { DvrRecordingsView } from './components/DvrRecordingsView';
+import { EpgGuideView } from './components/EpgGuideView';
+import { ModernPlayer } from './components/ModernPlayer';
+import { ServerSettingsModal } from './components/ServerSettingsModal';
+import { ServerStatusView } from './components/ServerStatusView';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import { fetchM3uFromUrl, parseM3uPlaylist } from './services/m3uParser';
+import {
+  buildChannelIconUrl,
+  buildChannelStreamUrl,
+  buildDvrStreamUrl,
+  cancelDvrEntry,
+  fetchAutoRecs,
+  fetchChannels,
+  fetchChannelTags,
+  fetchDvrEntries,
+  fetchEpgGrid,
+  fetchServerInfo,
+  fetchServerStatus,
+  removeDvrEntry,
+  scheduleManualRecording,
+  scheduleRecordingByEvent,
+} from './services/tvhClient';
+import type {
+  AccentPalette,
+  ActivePlayback,
+  ThemeMode,
+  TvhAutoRec,
+  TvhChannel,
+  TvhChannelTag,
+  TvhConnectionStatus,
+  TvhDvrEntry,
+  TvhEpgEvent,
+  TvhInputStatus,
+  TvhServerInfo,
+  TvhServerProfile,
+} from './types/tvh';
+
+type NavTab = 'channels' | 'epg' | 'dvr' | 'status' | 'settings';
+
+const STORAGE_PROFILES_KEY = 'telotv_profiles_v1';
+const STORAGE_ACTIVE_ID_KEY = 'telotv_active_profile_v1';
+const STORAGE_FAVORITES_KEY = 'telotv_favorites_v1';
+const STORAGE_THEME_KEY = 'telotv_theme_v1';
+const STORAGE_ACCENT_KEY = 'telotv_accent_v1';
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+  const { isInstallable, isInstalled, install } = usePWAInstall();
+
+  const [activeTab, setActiveTab] = useState<NavTab>('channels');
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(STORAGE_THEME_KEY);
+    return saved === 'light' ? 'light' : 'dark';
+  });
+  const [accent, setAccent] = useState<AccentPalette>(() => {
+    const saved = localStorage.getItem(STORAGE_ACCENT_KEY);
+    if (saved === 'indigo' || saved === 'amber' || saved === 'crimson') return saved;
+    return 'teal';
+  });
+
+  const [profiles, setProfiles] = useState<TvhServerProfile[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
+      return raw ? (JSON.parse(raw) as TvhServerProfile[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(() => {
+    return localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
+  });
+
+  const activeProfile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) || null,
+    [profiles, activeProfileId]
+  );
+
+  const [favorites, setFavorites] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_FAVORITES_KEY);
+      return raw ? new Set(JSON.parse(raw) as string[]) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  const [channels, setChannels] = useState<TvhChannel[]>([]);
+  const [tags, setTags] = useState<TvhChannelTag[]>([]);
+  const [epgEvents, setEpgEvents] = useState<TvhEpgEvent[]>([]);
+  const [dvrUpcoming, setDvrUpcoming] = useState<TvhDvrEntry[]>([]);
+  const [dvrFinished, setDvrFinished] = useState<TvhDvrEntry[]>([]);
+  const [dvrFailed, setDvrFailed] = useState<TvhDvrEntry[]>([]);
+  const [autorecs, setAutorecs] = useState<TvhAutoRec[]>([]);
+  const [serverInfo, setServerInfo] = useState<TvhServerInfo | null>(null);
+  const [inputsStatus, setInputsStatus] = useState<TvhInputStatus[]>([]);
+  const [connectionsStatus, setConnectionsStatus] = useState<TvhConnectionStatus[]>([]);
+
+  const [isLoadingData, setIsLoadingData] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<ActivePlayback | null>(null);
+  const [isPlayerMinimized, setIsPlayerMinimized] = useState(false);
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [showAndroidModal, setShowAndroidModal] = useState(false);
+
+  // Apply Material You theme & accent to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    root.setAttribute('data-accent', accent);
+    localStorage.setItem(STORAGE_THEME_KEY, theme);
+    localStorage.setItem(STORAGE_ACCENT_KEY, accent);
+  }, [theme, accent]);
+
+  const loadServerData = useCallback(async (profile: TvhServerProfile) => {
+    setIsLoadingData(true);
+    setConnectionError(null);
+    try {
+      if (profile.mode === 'm3u' && profile.m3uUrl) {
+        const parsed = await fetchM3uFromUrl(profile.m3uUrl);
+        setChannels(parsed.channels);
+        setTags(parsed.tags);
+        setEpgEvents([]);
+        setServerInfo(null);
+        return;
+      }
+
+      const [info, chList, tagList, epgList] = await Promise.all([
+        fetchServerInfo(profile),
+        fetchChannels(profile),
+        fetchChannelTags(profile),
+        fetchEpgGrid(profile, 1000).catch(() => []),
+      ]);
+      setServerInfo(info);
+      setChannels(chList);
+      setTags(tagList);
+      setEpgEvents(epgList);
+
+      // Fetch DVR and status asynchronously
+      Promise.all([
+        fetchDvrEntries(profile, 'upcoming').catch(() => []),
+        fetchDvrEntries(profile, 'finished').catch(() => []),
+        fetchDvrEntries(profile, 'failed').catch(() => []),
+        fetchAutoRecs(profile).catch(() => []),
+        fetchServerStatus(profile).catch(() => ({ inputs: [], connections: [] })),
+      ]).then(([up, fin, fail, auto, st]) => {
+        setDvrUpcoming(up);
+        setDvrFinished(fin);
+        setDvrFailed(fail);
+        setAutorecs(auto);
+        setInputsStatus(st.inputs);
+        setConnectionsStatus(st.connections);
+      });
+    } catch (err) {
+      setConnectionError(
+        err instanceof Error ? err.message : 'No se pudo cargar la programación del servidor.'
+      );
+    } finally {
+      setIsLoadingData(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeProfile) {
+      loadServerData(activeProfile);
+    }
+  }, [activeProfile, loadServerData]);
+
+  // Now & Next EPG lookup maps
+  const { nowPlayingMap, nextPlayingMap } = useMemo(() => {
+    const nowMap = new Map<string, TvhEpgEvent>();
+    const nextMap = new Map<string, TvhEpgEvent>();
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    for (const ev of epgEvents) {
+      if (ev.start <= nowSec && ev.stop > nowSec) {
+        nowMap.set(ev.channelUuid, ev);
+      } else if (ev.start > nowSec) {
+        const existing = nextMap.get(ev.channelUuid);
+        if (!existing || ev.start < existing.start) {
+          nextMap.set(ev.channelUuid, ev);
+        }
+      }
+    }
+    return { nowPlayingMap: nowMap, nextPlayingMap: nextMap };
+  }, [epgEvents]);
+
+  const handleSaveProfile = (profile: TvhServerProfile) => {
+    setProfiles((prev) => {
+      const idx = prev.findIndex((p) => p.id === profile.id);
+      const next = idx >= 0 ? prev.map((p) => (p.id === profile.id ? profile : p)) : [...prev, profile];
+      localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(next));
+      return next;
+    });
+    setActiveProfileId(profile.id);
+    localStorage.setItem(STORAGE_ACTIVE_ID_KEY, profile.id);
+  };
+
+  const handleSelectProfile = (id: string) => {
+    setActiveProfileId(id);
+    localStorage.setItem(STORAGE_ACTIVE_ID_KEY, id);
+  };
+
+  const handleDeleteProfile = (id: string) => {
+    setProfiles((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      localStorage.setItem(STORAGE_PROFILES_KEY, JSON.stringify(next));
+      if (activeProfileId === id) {
+        const fallback = next[0]?.id || null;
+        setActiveProfileId(fallback);
+        if (fallback) localStorage.setItem(STORAGE_ACTIVE_ID_KEY, fallback);
+        else localStorage.removeItem(STORAGE_ACTIVE_ID_KEY);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleFavorite = (channelUuid: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(channelUuid)) next.delete(channelUuid);
+      else next.add(channelUuid);
+      localStorage.setItem(STORAGE_FAVORITES_KEY, JSON.stringify(Array.from(next)));
+      return next;
+    });
+  };
+
+  const handlePlayChannel = (channel: TvhChannel, overrideProfile?: string) => {
+    if (channel.directStreamUrl) {
+      const lower = channel.directStreamUrl.toLowerCase();
+      setPlayback({
+        kind: 'channel',
+        id: channel.uuid,
+        channelUuid: channel.uuid,
+        channelNumber: channel.number,
+        title: channel.name,
+        subtitle: channel.groupTitle,
+        streamUrl: channel.directStreamUrl,
+        rawStreamUrl: channel.directStreamUrl,
+        mimeHint: lower.includes('.m3u8') ? 'hls' : lower.includes('.ts') ? 'mpegts' : 'native',
+        isLive: true,
+      });
+      setIsPlayerMinimized(false);
+      setActiveTab('channels');
+      return;
+    }
+
+    if (!activeProfile) return;
+    const { playUrl, rawUrl, mimeHint, usedProfile } = buildChannelStreamUrl(
+      activeProfile,
+      channel,
+      overrideProfile
+    );
+    setPlayback({
+      kind: 'channel',
+      id: channel.uuid,
+      channelUuid: channel.uuid,
+      channelNumber: channel.number,
+      title: channel.name,
+      iconUrl: buildChannelIconUrl(activeProfile, channel.icon_public_url || channel.icon),
+      streamUrl: playUrl,
+      rawStreamUrl: rawUrl,
+      mimeHint,
+      isLive: true,
+      profileUsed: usedProfile,
+    });
+    setIsPlayerMinimized(false);
+    setActiveTab('channels');
+  };
+
+  const handleSwitchPlayerProfile = (profileName: string) => {
+    if (!playback?.channelUuid) return;
+    const ch = channels.find((c) => c.uuid === playback.channelUuid);
+    if (ch) handlePlayChannel(ch, profileName);
+  };
+
+  const handlePlayRecording = (entry: TvhDvrEntry) => {
+    if (!activeProfile) return;
+    const { playUrl, rawUrl } = buildDvrStreamUrl(activeProfile, entry.uuid);
+    const title =
+      entry.disp_title ||
+      (typeof entry.title === 'string'
+        ? entry.title
+        : Object.values(entry.title || {})[0] || 'Grabación');
+    setPlayback({
+      kind: 'recording',
+      id: entry.uuid,
+      dvrUuid: entry.uuid,
+      title,
+      subtitle: entry.channelname,
+      streamUrl: playUrl,
+      rawStreamUrl: rawUrl,
+      mimeHint: 'native',
+      isLive: false,
+    });
+    setIsPlayerMinimized(false);
+  };
+
+  const handleTestPublicStream = (url: string, title: string) => {
+    const lower = url.toLowerCase();
+    setPlayback({
+      kind: 'custom',
+      id: `test-${Date.now()}`,
+      title,
+      subtitle: 'Reproducción de prueba',
+      streamUrl: url,
+      rawStreamUrl: url,
+      mimeHint: lower.includes('.m3u8') ? 'hls' : lower.includes('.ts') ? 'mpegts' : 'native',
+      isLive: lower.includes('.m3u8'),
+    });
+    setIsPlayerMinimized(false);
+  };
+
+  const handleUploadM3uFile = async (file: File) => {
+    const text = await file.text();
+    const parsed = parseM3uPlaylist(text);
+    setChannels(parsed.channels);
+    setTags(parsed.tags);
+    setConnectionError(null);
+  };
+
+  const refreshDvr = async () => {
+    if (!activeProfile) return;
+    const [up, fin, fail, auto] = await Promise.all([
+      fetchDvrEntries(activeProfile, 'upcoming').catch(() => []),
+      fetchDvrEntries(activeProfile, 'finished').catch(() => []),
+      fetchDvrEntries(activeProfile, 'failed').catch(() => []),
+      fetchAutoRecs(activeProfile).catch(() => []),
+    ]);
+    setDvrUpcoming(up);
+    setDvrFinished(fin);
+    setDvrFailed(fail);
+    setAutorecs(auto);
+  };
+
+  const refreshStatus = async () => {
+    if (!activeProfile) return;
+    const [info, st] = await Promise.all([
+      fetchServerInfo(activeProfile).catch(() => null),
+      fetchServerStatus(activeProfile).catch(() => ({ inputs: [], connections: [] })),
+    ]);
+    if (info) setServerInfo(info);
+    setInputsStatus(st.inputs);
+    setConnectionsStatus(st.connections);
+  };
+
+  const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'channels', label: 'Canales', icon: <Tv className="w-5 h-5" /> },
+    { id: 'epg', label: 'Guía EPG', icon: <CalendarDays className="w-5 h-5" /> },
+    { id: 'dvr', label: 'Grabaciones', icon: <Film className="w-5 h-5" /> },
+    { id: 'status', label: 'Estado', icon: <Activity className="w-5 h-5" /> },
+    { id: 'settings', label: 'Ajustes', icon: <Settings className="w-5 h-5" /> },
+  ];
+
+  // Auto-minimize player when switching away from Channels if playing
+  const handleTabChange = (nextTab: NavTab) => {
+    if (playback && !isPlayerMinimized && nextTab !== 'channels') {
+      setIsPlayerMinimized(true);
+    }
+    setActiveTab(nextTab);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-[#0F1115] text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Three-Zone Top Bar */}
+      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            handleTabChange('channels');
+          }}
+          className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+        >
+          TeloTV
+        </a>
+
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleTabChange(item.id)}
+              className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                activeTab === item.id
+                  ? 'text-slate-900 dark:text-white border-[var(--m3-accent)] font-semibold'
+                  : 'border-transparent hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isInstallable && !isInstalled ? (
+            <button
+              type="button"
+              onClick={install}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Instalar App
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowConnectModal(true)}
+              className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Server className="w-3.5 h-3.5" />
+              {activeProfile ? activeProfile.name : 'Conectar'}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 md:pb-8 space-y-6">
+        {connectionError && (
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-rose-600 dark:text-rose-300">
+            <span>{connectionError}</span>
+            <button
+              type="button"
+              onClick={() => setShowConnectModal(true)}
+              className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-semibold shrink-0 self-start sm:self-auto"
+            >
+              Revisar conexión
+            </button>
+          </div>
+        )}
+
+        {/* Active Player */}
+        {playback && (
+          <ModernPlayer
+            playback={playback}
+            channels={channels}
+            nowPlayingMap={nowPlayingMap}
+            isMinimized={isPlayerMinimized}
+            onToggleMinimize={() => setIsPlayerMinimized((m) => !m)}
+            onClose={() => setPlayback(null)}
+            onSelectChannel={handlePlayChannel}
+            onSwitchProfile={handleSwitchPlayerProfile}
+          />
+        )}
+
+        {activeTab === 'channels' && (
+          <ChannelListView
+            profile={activeProfile}
+            channels={channels}
+            tags={tags}
+            nowPlayingMap={nowPlayingMap}
+            nextPlayingMap={nextPlayingMap}
+            favorites={favorites}
+            activeChannelUuid={playback?.channelUuid}
+            isLoading={isLoadingData}
+            onPlayChannel={handlePlayChannel}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenConnect={() => setShowConnectModal(true)}
+            onTestPublicStream={handleTestPublicStream}
+            onOpenAndroidGuide={() => setShowAndroidModal(true)}
+            onUploadM3uFile={handleUploadM3uFile}
+          />
+        )}
+
+        {activeTab === 'epg' && (
+          <EpgGuideView
+            channels={channels}
+            events={epgEvents}
+            isLoading={isLoadingData}
+            onPlayChannel={handlePlayChannel}
+            onRecordEvent={async (eventId) => {
+              if (!activeProfile) throw new Error('Conecta un servidor TVHeadend primero.');
+              await scheduleRecordingByEvent(activeProfile, eventId);
+              refreshDvr();
+            }}
+          />
+        )}
+
+        {activeTab === 'dvr' && (
+          <DvrRecordingsView
+            upcoming={dvrUpcoming}
+            finished={dvrFinished}
+            failed={dvrFailed}
+            autorecs={autorecs}
+            channels={channels}
+            isLoading={isLoadingData}
+            onRefresh={refreshDvr}
+            onPlayRecording={handlePlayRecording}
+            onCancelEntry={async (uuid) => {
+              if (!activeProfile) return;
+              await cancelDvrEntry(activeProfile, uuid);
+              await refreshDvr();
+            }}
+            onRemoveEntry={async (uuid) => {
+              if (!activeProfile) return;
+              await removeDvrEntry(activeProfile, uuid);
+              await refreshDvr();
+            }}
+            onCreateManual={async (payload) => {
+              if (!activeProfile) return;
+              await scheduleManualRecording(activeProfile, payload);
+              await refreshDvr();
+            }}
+          />
+        )}
+
+        {activeTab === 'status' && (
+          <ServerStatusView
+            serverInfo={serverInfo}
+            inputs={inputsStatus}
+            connections={connectionsStatus}
+            isLoading={isLoadingData}
+            onRefresh={refreshStatus}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <div className="space-y-6">
+            <ServerSettingsModal
+              profiles={profiles}
+              activeProfileId={activeProfileId}
+              theme={theme}
+              accent={accent}
+              onChangeTheme={setTheme}
+              onChangeAccent={setAccent}
+              onSaveProfile={handleSaveProfile}
+              onSelectProfile={handleSelectProfile}
+              onDeleteProfile={handleDeleteProfile}
+            />
+            <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Instalar en Android sin cable (WebAPK / APK)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Instala TeloTV como app nativa en tu móvil o descarga el APK compilado con Capacitor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAndroidModal(true)}
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <Smartphone className="w-4 h-4" />
+                Ver opciones Android
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#13161D]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 grid grid-cols-5 items-center">
+        {navItems.map((item) => {
+          const isActive = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleTabChange(item.id)}
+              className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
+                isActive
+                  ? 'text-[var(--m3-accent)] font-semibold'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {item.icon}
+              <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Offline Indicator */}
+      {!isOnline && (
+        <div className="fixed bottom-20 left-4 md:bottom-5 z-50 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-lg">
+          <WifiOff className="w-4 h-4" />
+          Sin conexión a internet
+        </div>
+      )}
+
+      {showConnectModal && (
+        <ServerSettingsModal
+          isModal
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          theme={theme}
+          accent={accent}
+          onChangeTheme={setTheme}
+          onChangeAccent={setAccent}
+          onSaveProfile={handleSaveProfile}
+          onSelectProfile={handleSelectProfile}
+          onDeleteProfile={handleDeleteProfile}
+          onClose={() => setShowConnectModal(false)}
+        />
+      )}
+
+      {showAndroidModal && (
+        <AndroidInstallModal onClose={() => setShowAndroidModal(false)} />
+      )}
+    </div>
+  );
+}

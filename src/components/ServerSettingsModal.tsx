@@ -1,0 +1,451 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Moon,
+  Palette,
+  Plus,
+  Server,
+  Sun,
+  Trash2,
+  Wifi,
+  X,
+} from 'lucide-react';
+import { fetchServerInfo } from '../services/tvhClient';
+import type {
+  AccentPalette,
+  ConnectionMode,
+  ThemeMode,
+  TvhServerProfile,
+} from '../types/tvh';
+
+interface ServerSettingsModalProps {
+  profiles: TvhServerProfile[];
+  activeProfileId: string | null;
+  theme: ThemeMode;
+  accent: AccentPalette;
+  onChangeTheme: (t: ThemeMode) => void;
+  onChangeAccent: (a: AccentPalette) => void;
+  onSaveProfile: (profile: TvhServerProfile) => void;
+  onSelectProfile: (id: string) => void;
+  onDeleteProfile: (id: string) => void;
+  onClose?: () => void;
+  isModal?: boolean;
+}
+
+const STREAM_PROFILE_PRESETS = [
+  { value: 'pass', label: 'pass (Flujo original MPEG-TS)' },
+  { value: 'webtv-h264-aac-mpegts', label: 'webtv-h264-aac-mpegts (Transcodificado navegador)' },
+  { value: 'webtv-h264-aac-matroska', label: 'webtv-h264-aac-matroska (Matroska Web)' },
+  { value: 'matroska', label: 'matroska (MKV sin transcodificar)' },
+  { value: 'htsp', label: 'htsp (Perfil por defecto)' },
+];
+
+export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
+  profiles,
+  activeProfileId,
+  theme,
+  accent,
+  onChangeTheme,
+  onChangeAccent,
+  onSaveProfile,
+  onSelectProfile,
+  onDeleteProfile,
+  onClose,
+  isModal = false,
+}) => {
+  const editingInitial = profiles.find((p) => p.id === activeProfileId);
+  const [editingId, setEditingId] = useState<string>(editingInitial?.id || '');
+  const [name, setName] = useState(editingInitial?.name || 'TVHeadend Casa');
+  const [mode, setMode] = useState<ConnectionMode>(editingInitial?.mode || 'proxy');
+  const [serverUrl, setServerUrl] = useState(
+    editingInitial?.serverUrl || 'http://192.168.1.50:9981'
+  );
+  const [username, setUsername] = useState(editingInitial?.username || '');
+  const [password, setPassword] = useState(editingInitial?.password || '');
+  const [streamProfile, setStreamProfile] = useState(
+    editingInitial?.streamProfile || 'webtv-h264-aac-mpegts'
+  );
+  const [m3uUrl, setM3uUrl] = useState(editingInitial?.m3uUrl || '');
+  const [testState, setTestState] = useState<{
+    status: 'idle' | 'testing' | 'ok' | 'error';
+    message?: string;
+  }>({ status: 'idle' });
+
+  const loadIntoForm = (p: TvhServerProfile) => {
+    setEditingId(p.id);
+    setName(p.name);
+    setMode(p.mode);
+    setServerUrl(p.serverUrl);
+    setUsername(p.username);
+    setPassword(p.password);
+    setStreamProfile(p.streamProfile);
+    setM3uUrl(p.m3uUrl || '');
+    setTestState({ status: 'idle' });
+  };
+
+  const resetNewForm = () => {
+    setEditingId('');
+    setName('Nuevo servidor TVHeadend');
+    setMode('proxy');
+    setServerUrl('https://');
+    setUsername('');
+    setPassword('');
+    setStreamProfile('webtv-h264-aac-mpegts');
+    setM3uUrl('');
+    setTestState({ status: 'idle' });
+  };
+
+  const buildDraftProfile = (): TvhServerProfile => ({
+    id: editingId || `tvh-${Date.now()}`,
+    name: name.trim() || 'Servidor TVHeadend',
+    mode,
+    serverUrl: serverUrl.trim(),
+    username: username.trim(),
+    password,
+    streamProfile: streamProfile.trim() || 'pass',
+    m3uUrl: m3uUrl.trim() || undefined,
+  });
+
+  const handleTest = async () => {
+    if (mode === 'm3u') {
+      setTestState({
+        status: m3uUrl.trim() ? 'ok' : 'error',
+        message: m3uUrl.trim()
+          ? 'URL M3U lista para importar al guardar.'
+          : 'Introduce una URL M3U válida.',
+      });
+      return;
+    }
+    setTestState({ status: 'testing', message: 'Comprobando servidor TVHeadend...' });
+    try {
+      const info = await fetchServerInfo(buildDraftProfile());
+      setTestState({
+        status: 'ok',
+        message: `Conectado a ${info.name || 'TVHeadend'} v${info.sw_version || '?'} (API ${info.api_version || '?'})`,
+      });
+    } catch (err) {
+      setTestState({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'No se pudo conectar al servidor.',
+      });
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const draft = buildDraftProfile();
+    onSaveProfile(draft);
+    onClose?.();
+  };
+
+  const content = (
+    <div className="space-y-6">
+      {isModal && (
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+            Conexión TVHeadend y apariencia
+          </h2>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Cerrar configuración"
+              className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Saved Profiles */}
+      {profiles.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Perfiles guardados
+            </span>
+            <button
+              type="button"
+              onClick={resetNewForm}
+              className="text-xs font-semibold text-[var(--m3-accent)] flex items-center gap-1 hover:underline"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Añadir servidor
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {profiles.map((p) => (
+              <div
+                key={p.id}
+                className={`flex items-center gap-1 rounded-xl border px-3 py-2 text-xs ${
+                  p.id === activeProfileId
+                    ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)] text-slate-900 dark:text-white font-semibold'
+                    : 'bg-slate-100 dark:bg-[#101319] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectProfile(p.id);
+                    loadIntoForm(p);
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>{p.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadIntoForm(p)}
+                  className="ml-1 text-[11px] opacity-70 hover:opacity-100 underline"
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteProfile(p.id)}
+                  aria-label={`Eliminar ${p.name}`}
+                  className="ml-1 text-rose-500 hover:text-rose-400"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Server Form */}
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Nombre del perfil
+            </label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ej. TVHeadend Salón"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Modo de conexión
+            </label>
+            <select
+              value={mode}
+              onChange={(e) => setMode(e.target.value as ConnectionMode)}
+              className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+            >
+              <option value="proxy">Proxy HTTPS (Túnel remoto / Digest Auth)</option>
+              <option value="direct">Directo (Wi-Fi local / App Android APK)</option>
+              <option value="m3u">Lista M3U / IPTV externa</option>
+            </select>
+          </div>
+        </div>
+
+        {mode === 'm3u' ? (
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              URL de lista M3U / M3U8
+            </label>
+            <input
+              type="url"
+              required
+              value={m3uUrl}
+              onChange={(e) => setM3uUrl(e.target.value)}
+              placeholder="https://.../channels.m3u"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white font-mono"
+            />
+          </div>
+        ) : (
+          <>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                URL y puerto de TVHeadend
+              </label>
+              <input
+                type="text"
+                required
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="http://192.168.1.50:9981 o https://tv.midominio.com"
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white font-mono"
+              />
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                {mode === 'direct'
+                  ? 'Modo Directo conecta desde tu dispositivo hacia tu IP local (ideal en el APK de Android o navegadores sin bloqueo HTTPS mixto).'
+                  : 'Modo Proxy resuelve CORS y autenticación Digest de TVHeadend automáticamente para servidores accesibles por HTTPS (Tailscale Funnel, Cloudflare Tunnel, DDNS) o autohospedado.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Usuario
+                </label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Opcional si hay acceso anónimo"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Contraseña
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Perfil de streaming por defecto
+              </label>
+              <select
+                value={streamProfile}
+                onChange={(e) => setStreamProfile(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
+              >
+                {STREAM_PROFILE_PRESETS.map((preset) => (
+                  <option key={preset.value} value={preset.value}>
+                    {preset.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {testState.status !== 'idle' && (
+          <div
+            className={`rounded-xl px-4 py-3 text-xs font-medium flex items-start gap-2 ${
+              testState.status === 'ok'
+                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
+                : testState.status === 'error'
+                ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20'
+                : 'bg-slate-200/70 dark:bg-white/5 text-slate-700 dark:text-slate-300'
+            }`}
+          >
+            {testState.status === 'ok' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />}
+            <span>{testState.message}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={handleTest}
+            className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-white/15 text-slate-800 dark:text-slate-200 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-white/10 flex items-center gap-2"
+          >
+            <Wifi className="w-4 h-4" />
+            Probar conexión
+          </button>
+          <button
+            type="submit"
+            className="flex-1 min-h-[44px] px-5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-sm font-semibold hover:opacity-90 transition-opacity"
+          >
+            Guardar y conectar
+          </button>
+        </div>
+      </form>
+
+      {/* Material You Theme Section */}
+      <div className="pt-4 border-t border-slate-200 dark:border-white/10 space-y-4">
+        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+          <Palette className="w-4 h-4 text-[var(--m3-accent)]" />
+          Tema Material You
+        </h3>
+
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+            <button
+              type="button"
+              onClick={() => onChangeTheme('dark')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 ${
+                theme === 'dark'
+                  ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500'
+              }`}
+            >
+              <Moon className="w-3.5 h-3.5" />
+              Oscuro Cine
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeTheme('light')}
+              className={`min-h-[36px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 ${
+                theme === 'light'
+                  ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-500'
+              }`}
+            >
+              <Sun className="w-3.5 h-3.5" />
+              Claro
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {(
+              [
+                { id: 'teal', color: '#2DD4BF', label: 'Turquesa' },
+                { id: 'indigo', color: '#818CF8', label: 'Índigo' },
+                { id: 'amber', color: '#FBBF24', label: 'Ámbar' },
+                { id: 'crimson', color: '#FB7185', label: 'Carmesí' },
+              ] as { id: AccentPalette; color: string; label: string }[]
+            ).map((swatch) => (
+              <button
+                key={swatch.id}
+                type="button"
+                onClick={() => onChangeAccent(swatch.id)}
+                title={swatch.label}
+                aria-label={`Color ${swatch.label}`}
+                className={`w-8 h-8 rounded-full border-2 transition-transform ${
+                  accent === swatch.id
+                    ? 'scale-110 border-slate-900 dark:border-white'
+                    : 'border-transparent opacity-80 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: swatch.color }}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (!isModal) {
+    return (
+      <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-6">
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 shadow-2xl my-auto"
+      >
+        {content}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --m3-accent: #0d9488;
+  --m3-accent-hover: #0f766e;
+  --m3-accent-soft: rgba(13, 148, 136, 0.12);
+  --m3-accent-contrast: #ffffff;
+}
+
+.dark {
+  --m3-accent: #2dd4bf;
+  --m3-accent-hover: #14b8a6;
+  --m3-accent-soft: rgba(45, 212, 191, 0.14);
+  --m3-accent-contrast: #06221f;
+}
+
+[data-accent="indigo"] {
+  --m3-accent: #4f46e5;
+  --m3-accent-hover: #4338ca;
+  --m3-accent-soft: rgba(79, 70, 229, 0.12);
+  --m3-accent-contrast: #ffffff;
+}
+.dark[data-accent="indigo"] {
+  --m3-accent: #818cf8;
+  --m3-accent-hover: #6366f1;
+  --m3-accent-soft: rgba(129, 140, 248, 0.16);
+  --m3-accent-contrast: #101138;
+}
+
+[data-accent="amber"] {
+  --m3-accent: #d97706;
+  --m3-accent-hover: #b45309;
+  --m3-accent-soft: rgba(217, 119, 6, 0.12);
+  --m3-accent-contrast: #ffffff;
+}
+.dark[data-accent="amber"] {
+  --m3-accent: #fbbf24;
+  --m3-accent-hover: #f59e0b;
+  --m3-accent-soft: rgba(251, 191, 36, 0.15);
+  --m3-accent-contrast: #241602;
+}
+
+[data-accent="crimson"] {
+  --m3-accent: #e11d48;
+  --m3-accent-hover: #be123c;
+  --m3-accent-soft: rgba(225, 29, 72, 0.12);
+  --m3-accent-contrast: #ffffff;
+}
+.dark[data-accent="crimson"] {
+  --m3-accent: #fb7185;
+  --m3-accent-hover: #f43f5e;
+  --m3-accent-soft: rgba(251, 113, 133, 0.15);
+  --m3-accent-contrast: #2d0610;
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  overscroll-behavior-y: contain;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+  font-family: var(--font-display);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Material 3 subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

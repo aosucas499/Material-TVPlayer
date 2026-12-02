@@ -1,0 +1,6 @@
+{
+  "name": "TeloTV",
+  "description": "Cliente moderno de Material Design para ver TV en directo, guía EPG y grabaciones DVR desde tu servidor local TVHeadend.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
