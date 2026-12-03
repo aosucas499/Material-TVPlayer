@@ -95,21 +95,21 @@ async function validateServerBaseUrl(rawUrl: string): Promise<{ ok: true; url: U
       return {
         ok: false,
         reason: 'Dirección local o de metadatos bloqueada en el proxy en la nube. Usa Modo Directo en tu red local o un túnel HTTPS.',
-        code: 403,
+        code: 400,
       };
     }
   }
 
   if (net.isIP(host)) {
     if (isLoopbackOrMetadataIP(host)) {
-      return { ok: false, reason: 'Dirección loopback o de metadatos no permitida.', code: 403 };
+      return { ok: false, reason: 'Dirección loopback o de metadatos no permitida.', code: 400 };
     }
     if (isPrivateLanIP(host) && !ALLOW_LOCAL_LAN_TVH) {
       return {
         ok: false,
         reason:
-          'Este proxy está en la nube y no puede acceder a IPs privadas de tu casa (192.168.x.x). Cambia a "Modo Directo (Wi-Fi / APK)" en Ajustes, usa Tailscale/Cloudflare Tunnel HTTPS, o ejecuta el servidor en tu red local con ALLOW_LOCAL_LAN_TVH=true.',
-        code: 403,
+          'Este proxy está en la nube y no puede acceder a IPs privadas de tu casa (192.168.x.x). Cambia a "Modo Directo (Wi-Fi / APK)" en Ajustes con el APK en tu Wi-Fi, usa Tailscale/Cloudflare Tunnel HTTPS, o ejecuta el servidor en tu red local con ALLOW_LOCAL_LAN_TVH=true.',
+        code: 400,
       };
     }
   } else {
@@ -117,19 +117,19 @@ async function validateServerBaseUrl(rawUrl: string): Promise<{ ok: true; url: U
       const resolved = await dns.lookup(host, { all: true });
       for (const entry of resolved) {
         if (isLoopbackOrMetadataIP(entry.address)) {
-          return { ok: false, reason: 'El dominio resuelve a una dirección no permitida.', code: 403 };
+          return { ok: false, reason: 'El dominio resuelve a una dirección no permitida.', code: 400 };
         }
         if (isPrivateLanIP(entry.address) && !ALLOW_LOCAL_LAN_TVH) {
           return {
             ok: false,
             reason:
-              'El dominio resuelve a una IP privada de red local. Usa Modo Directo en tu Wi-Fi o un túnel público HTTPS.',
-            code: 403,
+              'El dominio resuelve a una IP privada de red local. Usa Modo Directo en tu Wi-Fi con el APK o un túnel público HTTPS.',
+            code: 400,
           };
         }
       }
     } catch {
-      return { ok: false, reason: `No se pudo resolver el host "${host}".`, code: 502 };
+      return { ok: false, reason: `No se pudo resolver el host "${host}".`, code: 400 };
     }
   }
 
@@ -278,7 +278,7 @@ async function startServer() {
     }
 
     if (!isAllowedTvhPath(tvhPath)) {
-      res.status(403).json({ error: 'Endpoint de TVHeadend no permitido.' });
+      res.status(400).json({ error: 'Endpoint de TVHeadend no permitido.' });
       return;
     }
 
@@ -325,7 +325,7 @@ async function startServer() {
       const rawText = await upstream.text();
 
       if (!upstream.ok) {
-        res.status(upstream.status).json({
+        res.status(400).json({
           error:
             upstream.status === 401
               ? 'Credenciales incorrectas en TVHeadend (401).'
@@ -341,7 +341,7 @@ async function startServer() {
       const message = err instanceof Error && err.name === 'AbortError'
         ? 'Tiempo de espera agotado al conectar con TVHeadend.'
         : 'No se pudo establecer conexión con el servidor TVHeadend.';
-      res.status(502).json({ error: message });
+      res.status(400).json({ error: message });
     }
   });
 
@@ -428,14 +428,14 @@ async function startServer() {
       const upstream = await fetch(validation.url.toString(), { signal: controller.signal });
       clearTimeout(timeout);
       if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `No se pudo descargar la lista (${upstream.status}).` });
+        res.status(400).json({ error: `No se pudo descargar la lista (${upstream.status}).` });
         return;
       }
       const text = await upstream.text();
       res.type('text/plain; charset=utf-8').send(text);
     } catch {
       clearTimeout(timeout);
-      res.status(502).json({ error: 'No se pudo descargar la lista M3U.' });
+      res.status(400).json({ error: 'No se pudo descargar la lista M3U.' });
     }
   });
 

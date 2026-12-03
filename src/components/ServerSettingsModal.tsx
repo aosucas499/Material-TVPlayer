@@ -10,7 +10,12 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { fetchServerInfo } from '../services/tvhClient';
+import {
+  fetchServerInfo,
+  isHttpsBrowserBlockedTarget,
+  isNativeCapacitor,
+  isPrivateOrLocalUrl,
+} from '../services/tvhClient';
 import type {
   AccentPalette,
   ConnectionMode,
@@ -53,17 +58,20 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   onClose,
   isModal = false,
 }) => {
+  const inNativeApk = isNativeCapacitor();
   const editingInitial = profiles.find((p) => p.id === activeProfileId);
   const [editingId, setEditingId] = useState<string>(editingInitial?.id || '');
   const [name, setName] = useState(editingInitial?.name || 'TVHeadend Casa');
-  const [mode, setMode] = useState<ConnectionMode>(editingInitial?.mode || 'proxy');
+  const [mode, setMode] = useState<ConnectionMode>(
+    editingInitial?.mode || (inNativeApk ? 'direct' : 'proxy')
+  );
   const [serverUrl, setServerUrl] = useState(
     editingInitial?.serverUrl || 'http://192.168.1.50:9981'
   );
   const [username, setUsername] = useState(editingInitial?.username || '');
   const [password, setPassword] = useState(editingInitial?.password || '');
   const [streamProfile, setStreamProfile] = useState(
-    editingInitial?.streamProfile || 'webtv-h264-aac-mpegts'
+    editingInitial?.streamProfile || (inNativeApk ? 'webtv-h264-aac-matroska' : 'webtv-h264-aac-mpegts')
   );
   const [m3uUrl, setM3uUrl] = useState(editingInitial?.m3uUrl || '');
   const [testState, setTestState] = useState<{
@@ -86,11 +94,11 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   const resetNewForm = () => {
     setEditingId('');
     setName('Nuevo servidor TVHeadend');
-    setMode('proxy');
-    setServerUrl('https://');
+    setMode(inNativeApk ? 'direct' : 'proxy');
+    setServerUrl(inNativeApk ? 'http://192.168.1.50:9981' : 'https://');
     setUsername('');
     setPassword('');
-    setStreamProfile('webtv-h264-aac-mpegts');
+    setStreamProfile(inNativeApk ? 'webtv-h264-aac-matroska' : 'webtv-h264-aac-mpegts');
     setM3uUrl('');
     setTestState({ status: 'idle' });
   };
@@ -242,8 +250,8 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               onChange={(e) => setMode(e.target.value as ConnectionMode)}
               className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white"
             >
-              <option value="proxy">Proxy HTTPS (Túnel remoto / Digest Auth)</option>
-              <option value="direct">Directo (Wi-Fi local / App Android APK)</option>
+              <option value="proxy">Proxy del servidor (Túnel HTTPS / Servidor propio)</option>
+              <option value="direct">Directo Wi-Fi local (APK Android / Digest Auth)</option>
               <option value="m3u">Lista M3U / IPTV externa</option>
             </select>
           </div>
@@ -279,9 +287,21 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               />
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 {mode === 'direct'
-                  ? 'Modo Directo conecta desde tu dispositivo hacia tu IP local (ideal en el APK de Android o navegadores sin bloqueo HTTPS mixto).'
+                  ? inNativeApk
+                    ? 'Modo nativo Android activo: conecta directamente por Wi-Fi a tu IP local (ej. 192.168.x.x:9981) con soporte HTTP Digest sin bloqueos CORS.'
+                    : 'Modo Directo conecta desde tu navegador hacia el servidor. En vistas HTTPS, los navegadores bloquean IPs HTTP locales (192.168.x.x); para IP local usa el APK de Android o ejecuta el servidor en tu red local.'
                   : 'Modo Proxy resuelve CORS y autenticación Digest de TVHeadend automáticamente para servidores accesibles por HTTPS (Tailscale Funnel, Cloudflare Tunnel, DDNS) o autohospedado.'}
               </p>
+              {mode === 'direct' && !inNativeApk && isHttpsBrowserBlockedTarget(serverUrl) && (
+                <div className="mt-2 rounded-xl px-3.5 py-2.5 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                  Aviso del navegador: esta página corre en HTTPS y bloqueará la petición a una dirección HTTP ({isPrivateOrLocalUrl(serverUrl) ? 'red local' : 'HTTP sin cifrar'}) por política de contenido mixto. Usa el APK de TeloTV en tu Wi-Fi o un túnel HTTPS.
+                </div>
+              )}
+              {mode === 'proxy' && !inNativeApk && isPrivateOrLocalUrl(serverUrl) && (
+                <div className="mt-2 rounded-xl px-3.5 py-2.5 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                  Estás probando desde la vista previa en la nube: el proxy en la nube no tiene acceso a tu red doméstica ({serverUrl}). Para conectar con tu IP local 192.168.x.x usa el APK compilado en tu móvil por Wi-Fi (en modo Directo) o ejecuta TeloTV en tu red local.
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

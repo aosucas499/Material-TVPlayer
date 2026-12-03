@@ -9,18 +9,169 @@ import type {
   TvhServerInfo,
   TvhServerProfile,
 } from '../types/tvh';
+import { buildClientDigestAuthorization } from './digestAuth';
 
 interface GridResponse<T> {
   entries: T[];
   total: number;
 }
 
-function normalizeBaseUrl(rawUrl: string): string {
+interface CapacitorHttpResponse {
+  status: number;
+  headers: Record<string, string>;
+  data: unknown;
+}
+
+interface CapacitorHttpPlugin {
+  request: (options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    data?: string;
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<CapacitorHttpResponse>;
+}
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    CapacitorHttp?: CapacitorHttpPlugin;
+  };
+}
+
+export function isNativeCapacitor(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+function getCapacitorHttpPlugin(): CapacitorHttpPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  if (!cap?.isNativePlatform?.()) return null;
+  return cap.Plugins?.CapacitorHttp ?? null;
+}
+
+export function normalizeBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
   if (!/^https?:\/\//i.test(trimmed)) {
     return `http://${trimmed}`;
   }
   return trimmed;
+}
+
+export function isPrivateOrLocalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(normalizeBaseUrl(rawUrl));
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.local')) return true;
+    const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a === 10 || a === 127) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isHttpsBrowserBlockedTarget(rawUrl: string): boolean {
+  if (typeof window === 'undefined' || isNativeCapacitor()) return false;
+  const normalized = normalizeBaseUrl(rawUrl);
+  return window.location.protocol === 'https:' && normalized.startsWith('http://');
+}
+
+function findHeaderIgnoreCase(headers: Record<string, string>, name: string): string {
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (k.toLowerCase() === target) return v;
+  }
+  return '';
+}
+
+function buildDirectNetworkDiagnostic(baseUrl: string): string {
+  if (isNativeCapacitor()) {
+    return `No se pudo alcanzar ${baseUrl}. Comprueba que el móvil esté en la misma red Wi-Fi que tu servidor TVHeadend, que la IP/puerto (ej. :9981) sean correctos y que no haya un firewall bloqueando el puerto.`;
+  }
+  if (isHttpsBrowserBlockedTarget(baseUrl)) {
+    return `El navegador bloquea conexiones desde esta página HTTPS hacia la IP HTTP local (${baseUrl}) por seguridad de contenido mixto y CORS. Para conectar a tu TVHeadend local: usa el APK de TeloTV en tu Wi-Fi, ejecuta el servidor local con ALLOW_LOCAL_LAN_TVH=true, o usa un túnel HTTPS.`;
+  }
+  return `No se pudo conectar directamente con ${baseUrl}. TVHeadend puede estar bloqueando peticiones CORS del navegador (activa "*" en Configuration -> General -> Base -> HTTP CORS origin, o usa el modo Proxy / APK Android).`;
+}
+
+async function callDirectViaCapacitor<T>(
+  nativeHttp: CapacitorHttpPlugin,
+  target: URL,
+  method: 'GET' | 'POST',
+  body: string | undefined,
+  username: string,
+  password: string
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body) {
+    headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+  }
+  const hasCreds = Boolean(username);
+  if (hasCreds) {
+    headers['Authorization'] = `Basic ${btoa(`${username}:${password}`)}`;
+  }
+
+  let res: CapacitorHttpResponse;
+  try {
+    res = await nativeHttp.request({
+      url: target.toString(),
+      method,
+      headers,
+      data: body,
+      connectTimeout: 10000,
+      readTimeout: 10000,
+    });
+  } catch {
+    throw new Error(buildDirectNetworkDiagnostic(target.origin));
+  }
+
+  if (res.status === 401 && hasCreds) {
+    const wwwAuth = findHeaderIgnoreCase(res.headers, 'www-authenticate');
+    if (/^Digest\s+/i.test(wwwAuth)) {
+      const uri = `${target.pathname}${target.search}`;
+      const digest = await buildClientDigestAuthorization(method, uri, username, password, wwwAuth);
+      if (digest) {
+        try {
+          res = await nativeHttp.request({
+            url: target.toString(),
+            method,
+            headers: { ...headers, Authorization: digest },
+            data: body,
+            connectTimeout: 10000,
+            readTimeout: 10000,
+          });
+        } catch {
+          throw new Error(buildDirectNetworkDiagnostic(target.origin));
+        }
+      }
+    }
+  }
+
+  if (res.status < 200 || res.status >= 300) {
+    throw new Error(
+      res.status === 401
+        ? 'Credenciales incorrectas en TVHeadend (401).'
+        : `Error HTTP ${res.status} desde TVHeadend.`
+    );
+  }
+
+  if (typeof res.data === 'string') {
+    try {
+      return JSON.parse(res.data) as T;
+    } catch {
+      throw new Error('Respuesta inesperada del servidor TVHeadend.');
+    }
+  }
+  return res.data as T;
 }
 
 async function callTvhApi<T>(
@@ -49,12 +200,64 @@ async function callTvhApi<T>(
       }
     }
 
+    const nativeHttp = getCapacitorHttpPlugin();
+    if (nativeHttp) {
+      return callDirectViaCapacitor<T>(
+        nativeHttp,
+        target,
+        method,
+        body,
+        profile.username,
+        profile.password
+      );
+    }
+
     if (profile.username) {
       const auth = btoa(`${profile.username}:${profile.password}`);
       headers['Authorization'] = `Basic ${auth}`;
     }
 
-    const res = await fetch(target.toString(), { method, headers, body });
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+
+    let res: Response;
+    try {
+      res = await fetch(target.toString(), {
+        method,
+        headers,
+        body,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      window.clearTimeout(timeout);
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new Error(`Tiempo de espera agotado al conectar con ${baseUrl}.`);
+      }
+      throw new Error(buildDirectNetworkDiagnostic(baseUrl));
+    }
+    window.clearTimeout(timeout);
+
+    if (res.status === 401 && profile.username) {
+      const wwwAuth = res.headers.get('www-authenticate') || '';
+      if (/^Digest\s+/i.test(wwwAuth)) {
+        const uri = `${target.pathname}${target.search}`;
+        const digest = await buildClientDigestAuthorization(
+          method,
+          uri,
+          profile.username,
+          profile.password,
+          wwwAuth
+        );
+        if (digest) {
+          res = await fetch(target.toString(), {
+            method,
+            headers: { ...headers, Authorization: digest },
+            body,
+          });
+        }
+      }
+    }
+
     if (!res.ok) {
       throw new Error(
         res.status === 401
@@ -65,25 +268,40 @@ async function callTvhApi<T>(
     return (await res.json()) as T;
   }
 
-  const res = await fetch('/api/tvh/proxy', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      serverUrl: baseUrl,
-      username: profile.username,
-      password: profile.password,
-      path,
-      method,
-      params,
-    }),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/tvh/proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serverUrl: baseUrl,
+        username: profile.username,
+        password: profile.password,
+        path,
+        method,
+        params,
+      }),
+    });
+  } catch {
+    throw new Error(
+      isNativeCapacitor()
+        ? 'El modo Proxy HTTPS requiere un servidor backend. En el APK Android cambia el modo de conexión a "Directo (Wi-Fi local)".'
+        : 'No se pudo contactar con el servidor proxy de TeloTV.'
+    );
+  }
 
   const text = await res.text();
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('Respuesta inesperada del servidor TVHeadend.');
+    throw new Error(
+      isNativeCapacitor()
+        ? 'El modo Proxy no está disponible dentro del APK. Cambia el modo de conexión a "Directo (Wi-Fi local)".'
+        : isPrivateOrLocalUrl(baseUrl)
+        ? `El proxy en la nube no puede alcanzar la IP privada de tu casa (${baseUrl}). Prueba directamente desde el APK Android en tu Wi-Fi o usa un túnel HTTPS.`
+        : `El servidor TVHeadend devolvió una respuesta no válida (HTTP ${res.status}). Verifica que la URL apunte a TVHeadend y no a una página web.`
+    );
   }
 
   if (!res.ok) {

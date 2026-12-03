@@ -290,9 +290,29 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       });
 
       player.on(mpegts.Events.ERROR, (errType: string, errDetail: string) => {
+        if (errType === mpegts.ErrorTypes.NETWORK_ERROR) {
+          try {
+            player.pause();
+            player.unload();
+            player.detachMediaElement();
+            player.destroy();
+          } catch {
+            // ignore teardown
+          }
+          mpegtsRef.current = null;
+          setTelemetry((prev) => ({ ...prev, engine: 'native' }));
+          video.src = url;
+          video.play().catch(() => {
+            setIsBuffering(false);
+            setErrorMsg(
+              `No se pudo abrir el flujo MPEG-TS directo (${errDetail}). Cambia al perfil "webtv-h264-aac-matroska" o ábrelo en VLC.`
+            );
+          });
+          return;
+        }
         setIsBuffering(false);
         setErrorMsg(
-          `El navegador no pudo decodificar este flujo MPEG-TS (${errType}: ${errDetail}). Prueba cambiar el perfil de TVHeadend a "webtv-h264-aac-mpegts" o abrirlo en VLC.`
+          `El navegador no pudo decodificar este flujo MPEG-TS (${errType}: ${errDetail}). Prueba cambiar el perfil de TVHeadend a "webtv-h264-aac-matroska" o abrirlo en VLC.`
         );
       });
     } else {
@@ -682,13 +702,22 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               </div>
               <div className="flex flex-wrap gap-2">
                 {playback.kind === 'channel' && (
-                  <button
-                    type="button"
-                    onClick={() => onSwitchProfile('webtv-h264-aac-mpegts')}
-                    className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 transition-opacity whitespace-nowrap"
-                  >
-                    Usar perfil WebTV H.264/AAC
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSwitchProfile('webtv-h264-aac-matroska')}
+                      className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 transition-opacity whitespace-nowrap"
+                    >
+                      Usar perfil Matroska Web
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSwitchProfile('webtv-h264-aac-mpegts')}
+                      className="px-4 py-2.5 rounded-xl text-xs font-medium bg-white/10 text-white hover:bg-white/20 transition-colors whitespace-nowrap"
+                    >
+                      Perfil H.264/AAC
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
