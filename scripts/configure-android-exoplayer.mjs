@@ -49,12 +49,13 @@ const appGradlePath = path.join(androidAppDir, 'build.gradle');
 let appGradle = fs.readFileSync(appGradlePath, 'utf8');
 
 const media3Deps = `
-    // TeloTV ExoPlayer (Media3 + FFmpeg AC3/MP2/EAC3 + OkHttp Digest Auth)
-    implementation 'androidx.media3:media3-exoplayer:1.6.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
-    implementation 'androidx.media3:media3-ui:1.6.1'
-    implementation 'androidx.media3:media3-datasource-okhttp:1.6.1'
-    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.6.1+2'
+    // TeloTV ExoPlayer (Media3 1.8.0 + NextLib FFmpeg AAC-LATM/AC3/MP2/EAC3 + OkHttp Digest Auth)
+    implementation 'androidx.media3:media3-exoplayer:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
+    implementation 'androidx.media3:media3-ui:1.8.0'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.8.0'
+    implementation 'androidx.media3:media3-extractor:1.8.0'
+    implementation 'io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'io.github.rburgst:okhttp-digest:3.1.1'
 `;

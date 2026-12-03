@@ -37,6 +37,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -54,6 +55,8 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory;
 
 import java.util.Collections;
 import java.util.Locale;
@@ -76,6 +79,14 @@ public class TeloExoPlayerPlugin extends Plugin {
     private String lastAuthKey = "";
     private final Map<String, CachingAuthenticator> authCache = new ConcurrentHashMap<>();
     private OkHttpClient cachedHttpClient;
+    private String currentStreamUrl = "";
+    private String currentUsername = "";
+    private String currentPassword = "";
+    private String currentMimeHint = "mpegts";
+    private float currentVolume = 0.9f;
+    private boolean currentMuted = false;
+    private boolean retriedSoftwareRenderers = false;
+    private boolean preferExtensionSession = false;
 
     private final Runnable statsRunnable = new Runnable() {
         @Override
@@ -144,7 +155,17 @@ public class TeloExoPlayerPlugin extends Plugin {
         webView.setBackgroundColor(Color.TRANSPARENT);
     }
 
-    private void ensurePlayerInstance(String username, String password) {
+    private DefaultRenderersFactory buildRenderersFactory(boolean preferExtension) {
+        return new NextRenderersFactory(getContext())
+            .setExtensionRendererMode(
+                preferExtension
+                    ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                    : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            )
+            .setEnableDecoderFallback(true);
+    }
+
+    private void ensurePlayerInstance(String username, String password, boolean preferExtension) {
         if (exoPlayer != null) {
             exoPlayer.release();
             exoPlayer = null;
@@ -152,9 +173,7 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         bandwidthMeter = new DefaultBandwidthMeter.Builder(getContext()).build();
 
-        DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(getContext())
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-            .setEnableDecoderFallback(true);
+        DefaultRenderersFactory renderersFactory = buildRenderersFactory(preferExtension);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(3000, 20000, 1000, 2000)
@@ -165,7 +184,11 @@ public class TeloExoPlayerPlugin extends Plugin {
             .setUserAgent("TeloTV-Android/1.0");
 
         DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
-            .setTsExtractorTimestampSearchBytes(112800 * 2);
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                    | DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES
+            )
+            .setTsExtractorTimestampSearchBytes(112800 * 3);
 
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(getContext(), extractorsFactory)
             .setDataSourceFactory(httpFactory);
@@ -208,12 +231,35 @@ public class TeloExoPlayerPlugin extends Plugin {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (!retriedSoftwareRenderers && isDecoderError(error) && !currentStreamUrl.isEmpty()) {
+                    retriedSoftwareRenderers = true;
+                    preferExtensionSession = true;
+                    mainHandler.post(() -> startPlaybackInternal(true));
+                    return;
+                }
                 JSObject data = new JSObject();
                 data.put("message", mapExoError(error));
                 data.put("code", error.errorCode);
                 notifyListeners("playerError", data);
             }
         });
+    }
+
+    private boolean isDecoderError(PlaybackException error) {
+        int code = error.errorCode;
+        if (code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+            || code == PlaybackException.ERROR_CODE_DECODING_FAILED
+            || code == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+            || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            || code == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED
+            || code == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) {
+            return true;
+        }
+        String msg = error.getMessage();
+        Throwable cause = error.getCause();
+        String causeMsg = cause != null ? cause.getMessage() : null;
+        String combined = ((msg != null ? msg : "") + " " + (causeMsg != null ? causeMsg : "")).toLowerCase(Locale.ROOT);
+        return combined.contains("decoder") || combined.contains("c2.") || combined.contains("mediacodec");
     }
 
     private String mapExoError(PlaybackException error) {
@@ -411,23 +457,35 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
 
         getActivity().runOnUiThread(() -> {
-            ensureBackdropAndPlayerView();
-            ensurePlayerInstance(finalUser, finalPass);
+            currentStreamUrl = finalUrl;
+            currentUsername = finalUser;
+            currentPassword = finalPass;
+            currentMimeHint = mimeHint != null ? mimeHint : "mpegts";
+            currentVolume = volume;
+            currentMuted = isMuted;
+            retriedSoftwareRenderers = preferExtensionSession;
 
-            MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(finalUrl));
-            if ("hls".equalsIgnoreCase(mimeHint) || finalUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-                itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
-            }
-
-            exoPlayer.setVolume(isMuted ? 0f : volume);
-            exoPlayer.setMediaItem(itemBuilder.build());
-            exoPlayer.prepare();
-            exoPlayer.setPlayWhenReady(true);
-
-            mainHandler.removeCallbacks(statsRunnable);
-            mainHandler.postDelayed(statsRunnable, 1000);
+            startPlaybackInternal(preferExtensionSession);
             call.resolve();
         });
+    }
+
+    private void startPlaybackInternal(boolean preferSoftwareVideo) {
+        ensureBackdropAndPlayerView();
+        ensurePlayerInstance(currentUsername, currentPassword, preferSoftwareVideo);
+
+        MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(currentStreamUrl));
+        if ("hls".equalsIgnoreCase(currentMimeHint) || currentStreamUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
+        }
+
+        exoPlayer.setVolume(currentMuted ? 0f : currentVolume);
+        exoPlayer.setMediaItem(itemBuilder.build());
+        exoPlayer.prepare();
+        exoPlayer.setPlayWhenReady(true);
+
+        mainHandler.removeCallbacks(statsRunnable);
+        mainHandler.postDelayed(statsRunnable, 1000);
     }
 
     @PluginMethod
