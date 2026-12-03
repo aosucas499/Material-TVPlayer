@@ -17,6 +17,7 @@ import { ServerSettingsModal } from './components/ServerSettingsModal';
 import { ServerStatusView } from './components/ServerStatusView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { isExoPlayerAvailable, nativeExoPlayer } from './services/nativeExoPlayer';
 import { fetchM3uFromUrl, parseM3uPlaylist } from './services/m3uParser';
 import {
   buildChannelIconUrl,
@@ -116,6 +117,8 @@ export default function App() {
   const [isPlayerMinimized, setIsPlayerMinimized] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
 
+  const isNativeExoActive = Boolean(playback && isExoPlayerAvailable());
+
   // Apply Material You theme & accent to <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -127,7 +130,22 @@ export default function App() {
     root.setAttribute('data-accent', accent);
     localStorage.setItem(STORAGE_THEME_KEY, theme);
     localStorage.setItem(STORAGE_ACCENT_KEY, accent);
+    if (isExoPlayerAvailable()) {
+      nativeExoPlayer.setThemeBackdrop(theme === 'dark' ? '#0F1115' : '#F8FAFC').catch(() => {});
+    }
   }, [theme, accent]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isNativeExoActive) {
+      root.classList.add('exo-native-active');
+    } else {
+      root.classList.remove('exo-native-active');
+    }
+    return () => {
+      root.classList.remove('exo-native-active');
+    };
+  }, [isNativeExoActive]);
 
   const loadServerData = useCallback(async (profile: TvhServerProfile) => {
     setIsLoadingData(true);
@@ -277,6 +295,8 @@ export default function App() {
       iconUrl: buildChannelIconUrl(activeProfile, channel.icon_public_url || channel.icon),
       streamUrl: playUrl,
       rawStreamUrl: rawUrl,
+      username: activeProfile.username,
+      password: activeProfile.password,
       mimeHint,
       isLive: true,
       profileUsed: usedProfile,
@@ -307,6 +327,8 @@ export default function App() {
       subtitle: entry.channelname,
       streamUrl: playUrl,
       rawStreamUrl: rawUrl,
+      username: activeProfile.username,
+      password: activeProfile.password,
       mimeHint: 'native',
       isLive: false,
     });
@@ -378,9 +400,19 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0F1115] text-slate-900 dark:text-slate-100 flex flex-col">
+    <div
+      className={`min-h-screen text-slate-900 dark:text-slate-100 flex flex-col ${
+        isNativeExoActive ? 'bg-transparent' : 'bg-slate-50 dark:bg-[#0F1115]'
+      }`}
+    >
       {/* Three-Zone Top Bar */}
-      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8">
+      <header
+        className={`sticky top-0 z-30 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8 ${
+          isNativeExoActive
+            ? 'bg-white dark:bg-[#0F1115]'
+            : 'bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl'
+        }`}
+      >
         <a
           href="/"
           onClick={(e) => {
@@ -461,6 +493,7 @@ export default function App() {
           />
         )}
 
+        <div className={isNativeExoActive ? 'relative z-10 bg-slate-50 dark:bg-[#0F1115]' : ''}>
         {activeTab === 'channels' && (
           <ChannelListView
             profile={activeProfile}
@@ -544,6 +577,7 @@ export default function App() {
             onDeleteProfile={handleDeleteProfile}
           />
         )}
+        </div>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}

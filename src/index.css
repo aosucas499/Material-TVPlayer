@@ -66,6 +66,12 @@ body {
   overscroll-behavior-y: contain;
 }
 
+html.exo-native-active,
+html.exo-native-active body,
+html.exo-native-active #root {
+  background-color: transparent !important;
+}
+
 h1,
 h2,
 h3,

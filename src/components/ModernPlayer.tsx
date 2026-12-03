@@ -25,7 +25,23 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { ActivePlayback, StreamTelemetry, TvhChannel, TvhEpgEvent } from '../types/tvh';
+import {
+  isExoPlayerAvailable,
+  nativeExoPlayer,
+  type ExoErrorEvent,
+  type ExoPlayingEvent,
+  type ExoStateEvent,
+  type ExoStatsEvent,
+  type ExoTracksEvent,
+  type ExoVideoSizeEvent,
+} from '../services/nativeExoPlayer';
+import type {
+  ActivePlayback,
+  StreamTelemetry,
+  StreamTrackItem,
+  TvhChannel,
+  TvhEpgEvent,
+} from '../types/tvh';
 
 interface ModernPlayerProps {
   playback: ActivePlayback;
@@ -71,7 +87,10 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   onSelectChannel,
   onSwitchProfile,
 }) => {
+  const useNativeExo = isExoPlayerAvailable();
+
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const mpegtsRef = useRef<mpegts.Player | null>(null);
@@ -97,7 +116,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
 
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
-    engine: 'idle',
+    engine: useNativeExo ? 'exoplayer' : 'idle',
     width: 0,
     height: 0,
     bitrateKbps: 0,
@@ -132,6 +151,63 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     };
   }, [playback.streamUrl, scheduleHudHide]);
 
+  // Sync native ExoPlayer PlayerView bounds with the WebView video stage
+  const syncNativeBounds = useCallback(() => {
+    if (!useNativeExo) return;
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const visible =
+      rect.width > 1 &&
+      rect.height > 1 &&
+      rect.bottom > 0 &&
+      rect.top < window.innerHeight;
+    nativeExoPlayer
+      .setBounds({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        visible,
+      })
+      .catch(() => {});
+  }, [useNativeExo]);
+
+  useEffect(() => {
+    if (!useNativeExo) return;
+    const el = stageRef.current;
+    if (!el) return;
+
+    syncNativeBounds();
+    const raf = window.requestAnimationFrame(syncNativeBounds);
+    const settleTimer = window.setTimeout(syncNativeBounds, 150);
+
+    const observer = new ResizeObserver(syncNativeBounds);
+    observer.observe(el);
+
+    window.addEventListener('scroll', syncNativeBounds, { passive: true, capture: true });
+    window.addEventListener('resize', syncNativeBounds);
+    window.addEventListener('orientationchange', syncNativeBounds);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+      observer.disconnect();
+      window.removeEventListener('scroll', syncNativeBounds, { capture: true });
+      window.removeEventListener('resize', syncNativeBounds);
+      window.removeEventListener('orientationchange', syncNativeBounds);
+    };
+  }, [useNativeExo, isMinimized, isFullscreen, playback.streamUrl, syncNativeBounds]);
+
+  // Stop native ExoPlayer on unmount
+  useEffect(() => {
+    if (!useNativeExo) return;
+    return () => {
+      nativeExoPlayer.setFullscreen(false).catch(() => {});
+      nativeExoPlayer.stop().catch(() => {});
+    };
+  }, [useNativeExo]);
+
   // Sleep Timer countdown
   useEffect(() => {
     if (sleepMinutes === null) {
@@ -144,7 +220,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         if (prev === null) return null;
         if (prev <= 1) {
           window.clearInterval(interval);
-          videoRef.current?.pause();
+          if (useNativeExo) {
+            nativeExoPlayer.stop().catch(() => {});
+          } else {
+            videoRef.current?.pause();
+          }
           setSleepMinutes(null);
           onClose();
           return 0;
@@ -153,14 +233,129 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [sleepMinutes, onClose]);
+  }, [sleepMinutes, onClose, useNativeExo]);
 
-  // Attach streaming engine
+  // Native Android Media3 ExoPlayer engine
   useEffect(() => {
+    if (!useNativeExo) return;
+    let disposed = false;
+    const handles: { remove: () => Promise<void> | void }[] = [];
+
+    setErrorMsg(null);
+    setIsBuffering(true);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setTelemetry({
+      engine: 'exoplayer',
+      width: 0,
+      height: 0,
+      bitrateKbps: 0,
+      bufferSeconds: 0,
+      droppedFrames: 0,
+      audioTracks: [],
+      subtitleTracks: [],
+      qualityLevels: [],
+    });
+
+    (async () => {
+      const h1 = await nativeExoPlayer.addListener<ExoStateEvent>('stateChanged', (data) => {
+        if (disposed) return;
+        setIsBuffering(data.state === 'buffering');
+        setIsPlaying(Boolean(data.isPlaying));
+        if (data.durationSec > 0) setDuration(data.durationSec);
+      });
+      const h2 = await nativeExoPlayer.addListener<ExoPlayingEvent>('playingChanged', (data) => {
+        if (disposed) return;
+        setIsPlaying(Boolean(data.isPlaying));
+        if (data.isPlaying) setIsBuffering(false);
+      });
+      const h3 = await nativeExoPlayer.addListener<ExoVideoSizeEvent>('videoSize', (data) => {
+        if (disposed) return;
+        setTelemetry((prev) => ({
+          ...prev,
+          width: data.width || prev.width,
+          height: data.height || prev.height,
+        }));
+      });
+      const h4 = await nativeExoPlayer.addListener<ExoTracksEvent>('tracksChanged', (data) => {
+        if (disposed) return;
+        setTelemetry((prev) => ({
+          ...prev,
+          audioTracks: data.audioTracks || [],
+          subtitleTracks: data.subtitleTracks || [],
+        }));
+      });
+      const h5 = await nativeExoPlayer.addListener<ExoStatsEvent>('stats', (data) => {
+        if (disposed) return;
+        if (typeof data.currentTimeSec === 'number') setCurrentTime(data.currentTimeSec);
+        if (typeof data.durationSec === 'number' && data.durationSec > 0) {
+          setDuration(data.durationSec);
+        }
+        setTelemetry((prev) => ({
+          ...prev,
+          engine: 'exoplayer',
+          width: data.width || prev.width,
+          height: data.height || prev.height,
+          bitrateKbps: data.bitrateKbps ?? prev.bitrateKbps,
+          bufferSeconds: data.bufferSeconds ?? prev.bufferSeconds,
+          droppedFrames: data.droppedFrames ?? prev.droppedFrames,
+          videoCodec: data.videoCodec || prev.videoCodec,
+          audioCodec: data.audioCodec || prev.audioCodec,
+        }));
+      });
+      const h6 = await nativeExoPlayer.addListener<ExoErrorEvent>('playerError', (data) => {
+        if (disposed) return;
+        setIsBuffering(false);
+        setIsPlaying(false);
+        setErrorMsg(
+          data.message ||
+            'ExoPlayer no pudo abrir el stream. Verifica que TVHeadend esté accesible o prueba otro perfil.'
+        );
+      });
+
+      for (const h of [h1, h2, h3, h4, h5, h6]) {
+        if (h) handles.push(h);
+      }
+
+      if (!disposed) {
+        try {
+          await nativeExoPlayer.play({
+            url: playback.streamUrl,
+            username: playback.username,
+            password: playback.password,
+            mimeHint: playback.mimeHint || 'mpegts',
+            volume,
+            isMuted,
+          });
+          syncNativeBounds();
+        } catch (err) {
+          if (!disposed) {
+            setIsBuffering(false);
+            setErrorMsg(
+              err instanceof Error ? err.message : 'No se pudo iniciar ExoPlayer.'
+            );
+          }
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      for (const h of handles) {
+        Promise.resolve(h.remove()).catch(() => {});
+      }
+    };
+    // Intentionally excludes volume/isMuted so changing volume does not restart stream
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useNativeExo, playback.streamUrl, playback.username, playback.password, playback.mimeHint]);
+
+  // Attach web streaming engine when not running on native Android ExoPlayer
+  useEffect(() => {
+    if (useNativeExo) return;
     const video = videoRef.current;
     if (!video) return;
 
-    // Cleanup previous engines
     if (hlsRef.current) {
       hlsRef.current.destroy();
       hlsRef.current = null;
@@ -285,7 +480,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         setTelemetry((prev) => ({
           ...prev,
           engine: 'mpegts.js',
-          bitrateKbps: stats?.speed ? Math.round((stats.speed * 8)) : prev.bitrateKbps,
+          bitrateKbps: stats?.speed ? Math.round(stats.speed * 8) : prev.bitrateKbps,
         }));
       });
 
@@ -340,22 +535,37 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         mpegtsRef.current = null;
       }
     };
-  }, [playback.streamUrl, playback.mimeHint, playback.isLive]);
+  }, [useNativeExo, playback.streamUrl, playback.mimeHint, playback.isLive]);
 
-  // Sync video metrics & volume
+  // Sync volume, playback rate, and aspect ratio across web and ExoPlayer
   useEffect(() => {
+    if (useNativeExo) {
+      nativeExoPlayer.setVolume(volume, isMuted).catch(() => {});
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     video.volume = isMuted ? 0 : volume;
-  }, [volume, isMuted]);
+  }, [useNativeExo, volume, isMuted]);
 
   useEffect(() => {
+    if (useNativeExo) {
+      nativeExoPlayer.setPlaybackRate(playbackRate).catch(() => {});
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     video.playbackRate = playbackRate;
-  }, [playbackRate]);
+  }, [useNativeExo, playbackRate]);
 
   useEffect(() => {
+    if (useNativeExo) {
+      nativeExoPlayer.setAspectMode(aspectMode).catch(() => {});
+    }
+  }, [useNativeExo, aspectMode]);
+
+  useEffect(() => {
+    if (useNativeExo) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -411,17 +621,28 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       video.removeEventListener('error', onError);
       window.clearInterval(statsInterval);
     };
-  }, []);
+  }, [useNativeExo]);
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const domFs = Boolean(document.fullscreenElement);
+      setIsFullscreen(domFs);
+      if (useNativeExo) {
+        nativeExoPlayer.setFullscreen(domFs).catch(() => {});
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+  }, [useNativeExo]);
 
   const togglePlay = () => {
+    if (useNativeExo) {
+      const nextPaused = isPlaying;
+      nativeExoPlayer.setPaused(nextPaused).catch(() => {});
+      setIsPlaying(!nextPaused);
+      scheduleHudHide();
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -433,6 +654,16 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   };
 
   const seekBy = (delta: number) => {
+    if (useNativeExo) {
+      const maxDur = duration > 0 ? duration : currentTime + Math.max(0, delta);
+      const nextSec = Math.max(0, Math.min(maxDur, currentTime + delta));
+      nativeExoPlayer.seekTo(nextSec).catch(() => {});
+      setCurrentTime(nextSec);
+      setSeekFeedback(delta > 0 ? `+${delta}s` : `${delta}s`);
+      window.setTimeout(() => setSeekFeedback(null), 650);
+      scheduleHudHide();
+      return;
+    }
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration)) return;
     video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + delta));
@@ -476,10 +707,20 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const toggleFullscreen = async () => {
     const el = containerRef.current;
     if (!el) return;
-    if (!document.fullscreenElement) {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      if (useNativeExo) {
+        nativeExoPlayer.setFullscreen(true).catch(() => {});
+      }
       await el.requestFullscreen().catch(() => {});
     } else {
-      await document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
+      if (useNativeExo) {
+        nativeExoPlayer.setFullscreen(false).catch(() => {});
+      }
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
     }
   };
 
@@ -531,22 +772,46 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     }));
   };
 
-  const setAudioTrack = (trackId: number) => {
-    if (hlsRef.current) {
-      hlsRef.current.audioTrack = trackId;
+  const setAudioTrack = (track: StreamTrackItem) => {
+    if (useNativeExo && track.groupIndex !== undefined && track.trackIndex !== undefined) {
+      nativeExoPlayer.selectAudioTrack(track.groupIndex, track.trackIndex).catch(() => {});
       setTelemetry((prev) => ({
         ...prev,
-        audioTracks: prev.audioTracks.map((t) => ({ ...t, active: t.id === trackId })),
+        audioTracks: prev.audioTracks.map((t) => ({ ...t, active: t.id === track.id })),
+      }));
+      return;
+    }
+    if (hlsRef.current) {
+      hlsRef.current.audioTrack = track.id;
+      setTelemetry((prev) => ({
+        ...prev,
+        audioTracks: prev.audioTracks.map((t) => ({ ...t, active: t.id === track.id })),
       }));
     }
   };
 
-  const setSubtitleTrack = (trackId: number) => {
-    if (hlsRef.current) {
-      hlsRef.current.subtitleTrack = trackId;
+  const setSubtitleTrack = (track: StreamTrackItem | null) => {
+    if (useNativeExo) {
+      nativeExoPlayer
+        .selectSubtitleTrack(track?.groupIndex ?? -1, track?.trackIndex ?? -1)
+        .catch(() => {});
       setTelemetry((prev) => ({
         ...prev,
-        subtitleTracks: prev.subtitleTracks.map((t) => ({ ...t, active: t.id === trackId })),
+        subtitleTracks: prev.subtitleTracks.map((t) => ({
+          ...t,
+          active: track ? t.id === track.id : false,
+        })),
+      }));
+      return;
+    }
+    if (hlsRef.current) {
+      hlsRef.current.subtitleTrack = track ? track.id : -1;
+      setTelemetry((prev) => ({
+        ...prev,
+        subtitleTracks: prev.subtitleTracks.map((t) => ({
+          ...t,
+          active: track ? t.id === track.id : false,
+        })),
       }));
     }
   };
@@ -558,19 +823,37 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       ? 'object-fill'
       : 'object-contain';
 
+  const handleClosePlayer = () => {
+    if (useNativeExo) {
+      nativeExoPlayer.setFullscreen(false).catch(() => {});
+      nativeExoPlayer.stop().catch(() => {});
+    }
+    onClose();
+  };
+
   // Minimized Corner Dock
   if (isMinimized) {
     return (
       <div
         ref={containerRef}
-        className="fixed bottom-20 right-3 md:bottom-5 md:right-5 z-50 w-72 sm:w-80 rounded-2xl overflow-hidden bg-slate-950 border border-white/10 shadow-2xl transition-transform"
+        className={`fixed bottom-20 right-3 md:bottom-5 md:right-5 z-50 w-72 sm:w-80 rounded-2xl overflow-hidden border border-white/10 shadow-2xl transition-transform ${
+          useNativeExo ? 'bg-transparent' : 'bg-slate-950'
+        }`}
       >
-        <div className="relative aspect-video bg-black cursor-pointer" onClick={onToggleMinimize}>
-          <video
-            ref={videoRef}
-            playsInline
-            className={`w-full h-full ${videoFitClass}`}
-          />
+        <div
+          ref={stageRef}
+          className={`relative aspect-video cursor-pointer ${
+            useNativeExo ? 'bg-transparent' : 'bg-black'
+          }`}
+          onClick={onToggleMinimize}
+        >
+          {!useNativeExo && (
+            <video
+              ref={videoRef}
+              playsInline
+              className={`w-full h-full ${videoFitClass}`}
+            />
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40 opacity-0 hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
             <button
               type="button"
@@ -588,7 +871,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onClose();
+              handleClosePlayer();
             }}
             aria-label="Cerrar reproductor"
             className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black/80"
@@ -626,17 +909,26 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     <div
       ref={containerRef}
       onMouseMove={scheduleHudHide}
-      className="relative w-full bg-black rounded-2xl overflow-hidden border border-slate-200/10 shadow-2xl select-none"
+      className={`relative w-full overflow-hidden select-none ${
+        isFullscreen
+          ? 'fixed inset-0 z-50 rounded-none border-0'
+          : 'rounded-2xl border border-slate-200/10 shadow-2xl'
+      } ${useNativeExo ? 'bg-transparent' : 'bg-black'}`}
     >
       <div
-        className="relative w-full aspect-video max-h-[78vh] bg-black flex items-center justify-center cursor-pointer"
+        ref={stageRef}
+        className={`relative w-full flex items-center justify-center cursor-pointer ${
+          isFullscreen ? 'h-full' : 'aspect-video max-h-[78vh]'
+        } ${useNativeExo ? 'bg-transparent' : 'bg-black'}`}
         onClick={handleVideoSurfaceClick}
       >
-        <video
-          ref={videoRef}
-          playsInline
-          className={`w-full h-full ${videoFitClass}`}
-        />
+        {!useNativeExo && (
+          <video
+            ref={videoRef}
+            playsInline
+            className={`w-full h-full ${videoFitClass}`}
+          />
+        )}
 
         {/* Buffering Spinner */}
         {isBuffering && !errorMsg && (
@@ -662,7 +954,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
           >
             <div className="flex items-center justify-between gap-4 text-slate-400">
               <span>Motor</span>
-              <span className="text-white">{telemetry.engine}</span>
+              <span className="text-white">
+                {telemetry.engine === 'exoplayer' ? 'ExoPlayer (Media3)' : telemetry.engine}
+              </span>
             </div>
             <div className="flex items-center justify-between gap-4 text-slate-400">
               <span>Resolución</span>
@@ -670,6 +964,19 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 {telemetry.width > 0 ? `${telemetry.width}×${telemetry.height}` : 'Detectando'}
               </span>
             </div>
+            {(telemetry.videoCodec || telemetry.audioCodec) && (
+              <div className="flex items-center justify-between gap-4 text-slate-400">
+                <span>Códecs</span>
+                <span className="text-white">
+                  {[
+                    telemetry.videoCodec?.replace('video/', ''),
+                    telemetry.audioCodec?.replace('audio/', ''),
+                  ]
+                    .filter(Boolean)
+                    .join(' / ')}
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-4 text-slate-400">
               <span>Bitrate</span>
               <span className="text-white">
@@ -696,7 +1003,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
             <div className="max-w-md w-full rounded-2xl bg-[#171A21] border border-white/10 p-5 text-slate-100 space-y-4">
               <div>
                 <h3 className="font-display text-base font-semibold text-white">
-                  No se pudo reproducir el flujo directo
+                  No se pudo reproducir el flujo
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">{errorMsg}</p>
               </div>
@@ -792,7 +1099,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClosePlayer}
                 title="Cerrar reproductor"
                 aria-label="Cerrar reproductor"
                 className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
@@ -858,7 +1165,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                   value={currentTime}
                   onChange={(e) => {
                     const val = Number(e.target.value);
-                    if (videoRef.current) videoRef.current.currentTime = val;
+                    if (useNativeExo) {
+                      nativeExoPlayer.seekTo(val).catch(() => {});
+                    } else if (videoRef.current) {
+                      videoRef.current.currentTime = val;
+                    }
                     setCurrentTime(val);
                   }}
                   aria-label="Progreso de reproducción"
@@ -890,7 +1201,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     onClick={() => zapChannel(-1)}
                     title="Canal anterior"
                     aria-label="Canal anterior"
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
@@ -899,7 +1210,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     onClick={() => zapChannel(1)}
                     title="Canal siguiente"
                     aria-label="Canal siguiente"
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
                   >
                     <ChevronRight className="w-5 h-5" />
                   </button>
@@ -912,7 +1223,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     type="button"
                     onClick={() => seekBy(-10)}
                     aria-label="Retroceder 10 segundos"
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
                   >
                     <RotateCcw className="w-4 h-4" />
                   </button>
@@ -920,7 +1231,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     type="button"
                     onClick={() => seekBy(10)}
                     aria-label="Avanzar 10 segundos"
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
                   >
                     <RotateCw className="w-4 h-4" />
                   </button>
@@ -965,7 +1276,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                   }
                   title="Zapping rápido"
                   aria-label="Abrir lista rápida de canales"
-                  className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                  className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                     activePopover === 'channels'
                       ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
                       : 'text-slate-200 hover:bg-white/15'
@@ -980,7 +1291,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 onClick={() => setActivePopover((p) => (p === 'tracks' ? 'none' : 'tracks'))}
                 title="Audio y subtítulos"
                 aria-label="Pistas de audio y subtítulos"
-                className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                   activePopover === 'tracks'
                     ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
                     : 'text-slate-200 hover:bg-white/15'
@@ -1010,7 +1321,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 }
                 title="Perfil y calidad"
                 aria-label="Ajustes de reproducción"
-                className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                   activePopover === 'settings'
                     ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
                     : 'text-slate-200 hover:bg-white/15'
@@ -1024,22 +1335,24 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 onClick={cycleAspect}
                 title={`Relación de aspecto: ${aspectMode}`}
                 aria-label="Cambiar ajuste de pantalla"
-                className="hidden sm:flex min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 items-center justify-center"
+                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
               >
                 <SlidersHorizontal className="w-4 h-4" />
               </button>
 
-              {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
-                <button
-                  type="button"
-                  onClick={togglePiP}
-                  title="Picture-in-Picture"
-                  aria-label="Modo ventana flotante"
-                  className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
-                >
-                  <PictureInPicture2 className="w-4 h-4" />
-                </button>
-              )}
+              {!useNativeExo &&
+                typeof document !== 'undefined' &&
+                document.pictureInPictureEnabled && (
+                  <button
+                    type="button"
+                    onClick={togglePiP}
+                    title="Picture-in-Picture"
+                    aria-label="Modo ventana flotante"
+                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
+                  >
+                    <PictureInPicture2 className="w-4 h-4" />
+                  </button>
+                )}
 
               <button
                 type="button"
@@ -1100,8 +1413,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => setAudioTrack(t.id)}
-                          className={`w-full text-left px-2.5 py-2 rounded-xl ${
+                          onClick={() => setAudioTrack(t)}
+                          className={`w-full text-left px-2.5 py-2.5 rounded-xl ${
                             t.active
                               ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
                               : 'hover:bg-white/10'
@@ -1122,8 +1435,12 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     <div className="space-y-1">
                       <button
                         type="button"
-                        onClick={() => setSubtitleTrack(-1)}
-                        className="w-full text-left px-2.5 py-2 rounded-xl hover:bg-white/10"
+                        onClick={() => setSubtitleTrack(null)}
+                        className={`w-full text-left px-2.5 py-2.5 rounded-xl ${
+                          telemetry.subtitleTracks.every((s) => !s.active)
+                            ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
+                            : 'hover:bg-white/10'
+                        }`}
                       >
                         Desactivados
                       </button>
@@ -1131,8 +1448,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         <button
                           key={t.id}
                           type="button"
-                          onClick={() => setSubtitleTrack(t.id)}
-                          className={`w-full text-left px-2.5 py-2 rounded-xl ${
+                          onClick={() => setSubtitleTrack(t)}
+                          className={`w-full text-left px-2.5 py-2.5 rounded-xl ${
                             t.active
                               ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
                               : 'hover:bg-white/10'

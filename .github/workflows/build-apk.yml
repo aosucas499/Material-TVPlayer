@@ -48,15 +48,7 @@ jobs:
           npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           ./node_modules/.bin/cap add android
           ./node_modules/.bin/cap sync android
-          node -e '
-            const fs = require("fs");
-            const p = "android/app/src/main/AndroidManifest.xml";
-            let txt = fs.readFileSync(p, "utf8");
-            if (!txt.includes("usesCleartextTraffic")) {
-              txt = txt.replace("<application", "<application android:usesCleartextTraffic=\"true\"");
-            }
-            fs.writeFileSync(p, txt, "utf8");
-          '
+          node scripts/configure-android-exoplayer.mjs
 
       - name: Compilar APK Debug
         working-directory: android

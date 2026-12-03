@@ -125,6 +125,8 @@ export interface ActivePlayback {
   iconUrl?: string;
   streamUrl: string;
   rawStreamUrl?: string;
+  username?: string;
+  password?: string;
   mimeHint?: 'hls' | 'mpegts' | 'native';
   isLive: boolean;
   channelUuid?: string;
@@ -132,14 +134,25 @@ export interface ActivePlayback {
   profileUsed?: string;
 }
 
+export interface StreamTrackItem {
+  id: number;
+  label: string;
+  lang: string;
+  active: boolean;
+  groupIndex?: number;
+  trackIndex?: number;
+}
+
 export interface StreamTelemetry {
-  engine: 'hls.js' | 'mpegts.js' | 'native' | 'idle';
+  engine: 'exoplayer' | 'hls.js' | 'mpegts.js' | 'native' | 'idle';
   width: number;
   height: number;
   bitrateKbps: number;
   bufferSeconds: number;
   droppedFrames: number;
-  audioTracks: { id: number; label: string; lang: string; active: boolean }[];
-  subtitleTracks: { id: number; label: string; lang: string; active: boolean }[];
+  videoCodec?: string;
+  audioCodec?: string;
+  audioTracks: StreamTrackItem[];
+  subtitleTracks: StreamTrackItem[];
   qualityLevels: { id: number; label: string; height: number; bitrate: number; active: boolean }[];
 }

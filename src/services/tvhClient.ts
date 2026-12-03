@@ -314,14 +314,15 @@ async function callTvhApi<T>(
 
 export function resolveTvhResourceUrl(
   profile: TvhServerProfile,
-  resourcePath: string
+  resourcePath: string,
+  omitAuthInUrl = false
 ): string {
   const baseUrl = normalizeBaseUrl(profile.serverUrl);
   const cleanPath = resourcePath.startsWith('/') ? resourcePath : `/${resourcePath}`;
 
   if (profile.mode === 'direct') {
     const url = new URL(cleanPath, `${baseUrl}/`);
-    if (profile.username) {
+    if (profile.username && !omitAuthInUrl) {
       url.username = profile.username;
       url.password = profile.password;
     }
@@ -373,7 +374,7 @@ export function buildChannelStreamUrl(
       : 'mpegts';
 
   return {
-    playUrl: resolveTvhResourceUrl(profile, streamPath),
+    playUrl: resolveTvhResourceUrl(profile, streamPath, isNativeCapacitor()),
     rawUrl: rawUrlObj.toString(),
     mimeHint,
     usedProfile: streamProfile || 'default',
@@ -392,7 +393,7 @@ export function buildDvrStreamUrl(
     rawUrlObj.password = profile.password;
   }
   return {
-    playUrl: resolveTvhResourceUrl(profile, streamPath),
+    playUrl: resolveTvhResourceUrl(profile, streamPath, isNativeCapacitor()),
     rawUrl: rawUrlObj.toString(),
   };
 }
