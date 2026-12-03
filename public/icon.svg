@@ -1,16 +1,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0F172A"/>
-      <stop offset="100%" stop-color="#090D16"/>
+      <stop offset="0%" stop-color="#141820"/>
+      <stop offset="100%" stop-color="#0B0D12"/>
     </linearGradient>
-    <linearGradient id="accent" x1="128" y1="128" x2="384" y2="384" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2DD4BF"/>
-      <stop offset="100%" stop-color="#0EA5E9"/>
+    <linearGradient id="screen" x1="126" y1="196" x2="322" y2="386" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#0D9488"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect x="88" y="132" width="336" height="224" rx="36" stroke="url(#accent)" stroke-width="24" fill="#131C2E"/>
-  <path d="M222 196L310 244L222 292V196Z" fill="url(#accent)"/>
-  <path d="M180 392H332" stroke="#94A3B8" stroke-width="20" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- Rabbit-ear antennas -->
+  <path d="M226 154L188 106" stroke="#475569" stroke-width="14" stroke-linecap="round"/>
+  <path d="M286 154L324 106" stroke="#475569" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="184" cy="102" r="12" fill="#64748B"/>
+  <circle cx="328" cy="102" r="12" fill="#64748B"/>
+  <path d="M220 162C220 144 292 144 292 162" fill="#334155"/>
+  <!-- Retro CRT TV cabinet -->
+  <rect x="84" y="160" width="344" height="252" rx="48" fill="#1E2532" stroke="#334155" stroke-width="8"/>
+  <!-- Curved CRT screen -->
+  <rect x="116" y="194" width="224" height="184" rx="34" fill="url(#screen)"/>
+  <!-- Signal wave -->
+  <path d="M148 286H172L188 264L208 312L228 242L248 314L268 266L284 286H308" stroke="#E6FFFA" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Tuning dials & speaker grille -->
+  <circle cx="378" cy="236" r="22" fill="#64748B"/>
+  <path d="M366 248L390 224" stroke="#E2E8F0" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="378" cy="296" r="22" fill="#64748B"/>
+  <path d="M366 308L390 284" stroke="#E2E8F0" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="366" cy="348" r="5" fill="#0F172A"/>
+  <circle cx="378" cy="348" r="5" fill="#0F172A"/>
+  <circle cx="390" cy="348" r="5" fill="#0F172A"/>
+  <circle cx="366" cy="364" r="5" fill="#0F172A"/>
+  <circle cx="378" cy="364" r="5" fill="#0F172A"/>
+  <circle cx="390" cy="364" r="5" fill="#0F172A"/>
 </svg>

@@ -8,7 +8,7 @@ import {
   Tv,
   Upload,
 } from 'lucide-react';
-import { buildChannelIconUrl } from '../services/tvhClient';
+import { ChannelLogo } from './ChannelLogo';
 import type {
   TvhChannel,
   TvhChannelTag,
@@ -32,41 +32,6 @@ interface ChannelListViewProps {
   onUploadM3uFile: (file: File) => void;
 }
 
-const ChannelLogo: React.FC<{
-  src?: string;
-  name: string;
-  number: number;
-}> = ({ src, name, number }) => {
-  const [failed, setFailed] = useState(false);
-
-  if (!src || failed) {
-    const initials = name
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((w) => w[0] || '')
-      .join('')
-      .toUpperCase();
-    return (
-      <div className="w-12 h-12 rounded-xl bg-slate-200/80 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/10 flex flex-col items-center justify-center shrink-0">
-        <span className="font-display text-xs font-bold text-slate-700 dark:text-slate-200">
-          {initials || String(number)}
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-[#101319] border border-slate-200 dark:border-white/10 p-1.5 flex items-center justify-center shrink-0 overflow-hidden">
-      <img
-        src={src}
-        alt={name}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="max-w-full max-h-full object-contain"
-      />
-    </div>
-  );
-};
 
 export const ChannelListView: React.FC<ChannelListViewProps> = ({
   profile,
@@ -310,9 +275,6 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
             const nextEv = nextPlayingMap.get(ch.uuid);
             const isActive = activeChannelUuid === ch.uuid;
             const isFav = favorites.has(ch.uuid);
-            const iconUrl = profile
-              ? buildChannelIconUrl(profile, ch.icon_public_url || ch.icon)
-              : ch.icon;
 
             const progress = nowEv
               ? Math.min(
@@ -344,7 +306,7 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
                     : 'bg-white dark:bg-[#171A21] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
                 }`}
               >
-                <ChannelLogo src={iconUrl} name={ch.name} number={ch.number} />
+                <ChannelLogo profile={profile} channel={ch} size="md" />
 
                 <div className="flex-1 min-w-0 space-y-1">
                   <div className="flex items-center gap-2">

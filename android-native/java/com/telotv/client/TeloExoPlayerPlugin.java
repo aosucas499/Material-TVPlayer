@@ -1,11 +1,18 @@
 package com.telotv.client;
 
 import android.app.Activity;
+import android.app.PictureInPictureParams;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.util.Rational;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,9 +21,11 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
@@ -58,27 +67,49 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory;
 
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
 
 @UnstableApi
 @CapacitorPlugin(name = "TeloExoPlayer")
 public class TeloExoPlayerPlugin extends Plugin {
+
+    private static WeakReference<TeloExoPlayerPlugin> activeInstanceRef = new WeakReference<>(null);
+
+    public static TeloExoPlayerPlugin getActiveInstance() {
+        return activeInstanceRef.get();
+    }
+
+    public static void dispatchNotificationAction(String action) {
+        TeloExoPlayerPlugin plugin = getActiveInstance();
+        if (plugin != null) {
+            plugin.handleNotificationAction(action);
+        }
+    }
 
     private ExoPlayer exoPlayer;
     private PlayerView playerView;
     private FrameLayout backdropContainer;
     private DefaultBandwidthMeter bandwidthMeter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService imageExecutor = Executors.newFixedThreadPool(3);
+
     private int backdropColor = Color.parseColor("#0F1115");
     private String lastAuthKey = "";
     private final Map<String, CachingAuthenticator> authCache = new ConcurrentHashMap<>();
     private OkHttpClient cachedHttpClient;
+
     private String currentStreamUrl = "";
     private String currentUsername = "";
     private String currentPassword = "";
@@ -87,6 +118,22 @@ public class TeloExoPlayerPlugin extends Plugin {
     private boolean currentMuted = false;
     private boolean retriedSoftwareRenderers = false;
     private boolean preferExtensionSession = false;
+
+    private boolean pipAllowed = true;
+    private boolean isInPipMode = false;
+    private boolean audioOnlyMode = false;
+    private boolean allowBackgroundAudio = false;
+    private boolean foregroundServiceRunning = false;
+    private int videoWidth = 16;
+    private int videoHeight = 9;
+    private String channelTitle = "TeloTV";
+    private String channelSubtitle = "En directo";
+
+    private double lastBoundX = 0;
+    private double lastBoundY = 0;
+    private double lastBoundW = 0;
+    private double lastBoundH = 0;
+    private boolean lastBoundVisible = true;
 
     private final Runnable statsRunnable = new Runnable() {
         @Override
@@ -98,7 +145,13 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
     };
 
-    private OkHttpClient getHttpClient(String username, String password) {
+    @Override
+    public void load() {
+        super.load();
+        activeInstanceRef = new WeakReference<>(this);
+    }
+
+    private synchronized OkHttpClient getHttpClient(String username, String password) {
         String safeUser = username != null ? username : "";
         String safePass = password != null ? password : "";
         String key = safeUser + "\u0000" + safePass;
@@ -151,8 +204,9 @@ public class TeloExoPlayerPlugin extends Plugin {
             backdropContainer.addView(playerView, new FrameLayout.LayoutParams(1, 1));
         }
 
-        backdropContainer.setVisibility(View.VISIBLE);
-        webView.setBackgroundColor(Color.TRANSPARENT);
+        backdropContainer.setBackgroundColor(audioOnlyMode ? backdropColor : Color.BLACK);
+        backdropContainer.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
+        webView.setBackgroundColor(audioOnlyMode ? backdropColor : Color.TRANSPARENT);
     }
 
     private DefaultRenderersFactory buildRenderersFactory(boolean preferExtension) {
@@ -172,7 +226,6 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
 
         bandwidthMeter = new DefaultBandwidthMeter.Builder(getContext()).build();
-
         DefaultRenderersFactory renderersFactory = buildRenderersFactory(preferExtension);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
@@ -193,10 +246,17 @@ public class TeloExoPlayerPlugin extends Plugin {
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(getContext(), extractorsFactory)
             .setDataSourceFactory(httpFactory);
 
+        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build();
+
         exoPlayer = new ExoPlayer.Builder(getContext(), renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .setBandwidthMeter(bandwidthMeter)
+            .setAudioAttributes(audioAttributes, true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build();
 
         if (playerView != null) {
@@ -207,6 +267,7 @@ public class TeloExoPlayerPlugin extends Plugin {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 emitState(playbackState);
+                updateSystemPipParams();
             }
 
             @Override
@@ -214,10 +275,17 @@ public class TeloExoPlayerPlugin extends Plugin {
                 JSObject data = new JSObject();
                 data.put("isPlaying", isPlaying);
                 notifyListeners("playingChanged", data);
+                updateSystemPipParams();
+                syncForegroundService();
             }
 
             @Override
             public void onVideoSizeChanged(@NonNull VideoSize videoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    videoWidth = videoSize.width;
+                    videoHeight = videoSize.height;
+                    updateSystemPipParams();
+                }
                 JSObject data = new JSObject();
                 data.put("width", videoSize.width);
                 data.put("height", videoSize.height);
@@ -277,6 +345,199 @@ public class TeloExoPlayerPlugin extends Plugin {
             return "ExoPlayer no pudo reproducir este flujo: " + detail;
         }
         return "ExoPlayer encontró un error de reproducción (código " + code + ").";
+    }
+
+    private Rational computeSafePipAspectRatio() {
+        int w = videoWidth > 0 ? videoWidth : 16;
+        int h = videoHeight > 0 ? videoHeight : 9;
+        double ratio = (double) w / (double) h;
+        if (ratio < 0.45) return new Rational(9, 19);
+        if (ratio > 2.35) return new Rational(21, 9);
+        return new Rational(w, h);
+    }
+
+    public boolean shouldAutoEnterPip() {
+        Activity activity = getActivity();
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return false;
+        return exoPlayer != null && pipAllowed && !audioOnlyMode && exoPlayer.getPlayWhenReady();
+    }
+
+    private void updateSystemPipParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        Activity activity = getActivity();
+        if (activity == null) return;
+        if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+
+        try {
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(computeSafePipAspectRatio());
+
+            if (playerView != null && !audioOnlyMode && playerView.getWidth() > 0 && playerView.getHeight() > 0) {
+                Rect hint = new Rect();
+                playerView.getGlobalVisibleRect(hint);
+                if (!hint.isEmpty()) {
+                    builder.setSourceRectHint(hint);
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                boolean autoEnter = shouldAutoEnterPip();
+                builder.setAutoEnterEnabled(autoEnter);
+                builder.setSeamlessResizeEnabled(true);
+            }
+
+            activity.setPictureInPictureParams(builder.build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void handleUserLeaveHint() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            if (shouldAutoEnterPip()) {
+                enterPictureInPictureNow();
+            }
+        }
+    }
+
+    private void enterPictureInPictureNow() {
+        Activity activity = getActivity();
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (!activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        if (exoPlayer == null || audioOnlyMode) return;
+        try {
+            updateSystemPipParams();
+            PictureInPictureParams params = new PictureInPictureParams.Builder()
+                .setAspectRatio(computeSafePipAspectRatio())
+                .build();
+            activity.enterPictureInPictureMode(params);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void handlePictureInPictureChanged(boolean inPip) {
+        mainHandler.post(() -> {
+            isInPipMode = inPip;
+            WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+            if (inPip) {
+                if (webView != null) {
+                    webView.setVisibility(View.INVISIBLE);
+                }
+                if (backdropContainer != null) {
+                    backdropContainer.setBackgroundColor(Color.BLACK);
+                    backdropContainer.setVisibility(View.VISIBLE);
+                }
+                if (playerView != null) {
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    );
+                    playerView.setLayoutParams(lp);
+                    playerView.setAlpha(1f);
+                    playerView.setVisibility(View.VISIBLE);
+                }
+            } else {
+                if (webView != null) {
+                    webView.setVisibility(View.VISIBLE);
+                }
+                applyCurrentVideoLayout();
+            }
+
+            JSObject payload = new JSObject();
+            payload.put("inPip", inPip);
+            notifyListeners("pipChanged", payload);
+        });
+    }
+
+    private void applyCurrentVideoLayout() {
+        if (playerView == null || isInPipMode) return;
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+
+        if (audioOnlyMode) {
+            if (backdropContainer != null) {
+                backdropContainer.setVisibility(View.GONE);
+            }
+            if (webView != null) {
+                webView.setBackgroundColor(backdropColor);
+            }
+            playerView.setAlpha(0f);
+            playerView.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
+            return;
+        }
+
+        if (backdropContainer != null) {
+            backdropContainer.setBackgroundColor(Color.BLACK);
+            backdropContainer.setVisibility(View.VISIBLE);
+        }
+        if (webView != null) {
+            webView.setBackgroundColor(Color.TRANSPARENT);
+        }
+
+        if (lastBoundW <= 1 || lastBoundH <= 1 || webView == null) {
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            );
+            playerView.setLayoutParams(lp);
+            playerView.setAlpha(1f);
+            return;
+        }
+
+        DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
+        float density = dm.density;
+        int px = webView.getLeft() + (int) Math.round(lastBoundX * density);
+        int py = webView.getTop() + (int) Math.round(lastBoundY * density);
+        int pw = Math.max(1, (int) Math.round(lastBoundW * density));
+        int ph = Math.max(1, (int) Math.round(lastBoundH * density));
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
+        lp.leftMargin = px;
+        lp.topMargin = py;
+        playerView.setLayoutParams(lp);
+        playerView.setAlpha(lastBoundVisible ? 1f : 0f);
+    }
+
+    private void syncForegroundService() {
+        Activity activity = getActivity();
+        if (activity == null) return;
+
+        boolean shouldRun = exoPlayer != null && audioOnlyMode && allowBackgroundAudio;
+        if (shouldRun) {
+            Intent intent = new Intent(activity, TeloAudioForegroundService.class);
+            intent.setAction(TeloAudioForegroundService.ACTION_START);
+            intent.putExtra(TeloAudioForegroundService.EXTRA_TITLE, channelTitle);
+            intent.putExtra(TeloAudioForegroundService.EXTRA_SUBTITLE, channelSubtitle);
+            intent.putExtra(TeloAudioForegroundService.EXTRA_IS_PLAYING, exoPlayer.getPlayWhenReady());
+            try {
+                ContextCompat.startForegroundService(activity, intent);
+                foregroundServiceRunning = true;
+            } catch (Exception ignored) {
+            }
+        } else if (foregroundServiceRunning) {
+            foregroundServiceRunning = false;
+            try {
+                activity.stopService(new Intent(activity, TeloAudioForegroundService.class));
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void handleNotificationAction(String action) {
+        mainHandler.post(() -> {
+            if ("stop".equals(action)) {
+                releaseInternal();
+                JSObject payload = new JSObject();
+                payload.put("action", "stop");
+                notifyListeners("systemAction", payload);
+            } else if ("togglePause".equals(action) && exoPlayer != null) {
+                boolean nextPlay = !exoPlayer.getPlayWhenReady();
+                exoPlayer.setPlayWhenReady(nextPlay);
+                syncForegroundService();
+                JSObject payload = new JSObject();
+                payload.put("action", nextPlay ? "play" : "pause");
+                notifyListeners("systemAction", payload);
+            }
+        });
     }
 
     private void emitState(int state) {
@@ -484,6 +745,10 @@ public class TeloExoPlayerPlugin extends Plugin {
         exoPlayer.prepare();
         exoPlayer.setPlayWhenReady(true);
 
+        applyCurrentVideoLayout();
+        updateSystemPipParams();
+        syncForegroundService();
+
         mainHandler.removeCallbacks(statsRunnable);
         mainHandler.postDelayed(statsRunnable, 1000);
     }
@@ -497,23 +762,13 @@ public class TeloExoPlayerPlugin extends Plugin {
         boolean visible = Boolean.TRUE.equals(call.getBoolean("visible", true));
 
         getActivity().runOnUiThread(() -> {
-            if (playerView == null) return;
-            WebView webView = getBridge().getWebView();
-            if (webView == null) return;
-
-            DisplayMetrics dm = getContext().getResources().getDisplayMetrics();
-            float density = dm.density;
-
-            int px = webView.getLeft() + (int) Math.round(x * density);
-            int py = webView.getTop() + (int) Math.round(y * density);
-            int pw = Math.max(1, (int) Math.round(width * density));
-            int ph = Math.max(1, (int) Math.round(height * density));
-
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
-            lp.leftMargin = px;
-            lp.topMargin = py;
-            playerView.setLayoutParams(lp);
-            playerView.setAlpha(visible && width > 1 && height > 1 ? 1f : 0f);
+            lastBoundX = x;
+            lastBoundY = y;
+            lastBoundW = width;
+            lastBoundH = height;
+            lastBoundVisible = visible;
+            applyCurrentVideoLayout();
+            updateSystemPipParams();
         });
         call.resolve();
     }
@@ -527,11 +782,141 @@ public class TeloExoPlayerPlugin extends Plugin {
             backdropColor = Color.parseColor("#0F1115");
         }
         getActivity().runOnUiThread(() -> {
-            if (backdropContainer != null) {
+            if (backdropContainer != null && audioOnlyMode) {
                 backdropContainer.setBackgroundColor(backdropColor);
             }
         });
         call.resolve();
+    }
+
+    @PluginMethod
+    public void setAudioOnlyMode(PluginCall call) {
+        boolean audioOnly = Boolean.TRUE.equals(call.getBoolean("audioOnly", false));
+        boolean allowBg = Boolean.TRUE.equals(call.getBoolean("allowBackground", false));
+
+        getActivity().runOnUiThread(() -> {
+            audioOnlyMode = audioOnly;
+            allowBackgroundAudio = allowBg;
+            applyCurrentVideoLayout();
+            updateSystemPipParams();
+            syncForegroundService();
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setPipAllowed(PluginCall call) {
+        boolean allowed = Boolean.TRUE.equals(call.getBoolean("allowed", true));
+        getActivity().runOnUiThread(() -> {
+            pipAllowed = allowed;
+            updateSystemPipParams();
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void enterPip(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            audioOnlyMode = false;
+            pipAllowed = true;
+            enterPictureInPictureNow();
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setChannelMeta(PluginCall call) {
+        String title = call.getString("title", "TeloTV");
+        String subtitle = call.getString("subtitle", "En directo");
+        getActivity().runOnUiThread(() -> {
+            channelTitle = title != null && !title.isEmpty() ? title : "TeloTV";
+            channelSubtitle = subtitle != null ? subtitle : "En directo";
+            if (foregroundServiceRunning) {
+                syncForegroundService();
+            }
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void fetchImage(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        String username = call.getString("username", "");
+        String password = call.getString("password", "");
+        if (rawUrl == null || rawUrl.isEmpty()) {
+            call.reject("Missing image URL");
+            return;
+        }
+
+        Uri parsed = Uri.parse(rawUrl);
+        String userInfo = parsed.getUserInfo();
+        final String cleanUrl;
+        final String user;
+        final String pass;
+        if ((username == null || username.isEmpty()) && userInfo != null && !userInfo.isEmpty()) {
+            int colon = userInfo.indexOf(':');
+            user = colon >= 0 ? Uri.decode(userInfo.substring(0, colon)) : Uri.decode(userInfo);
+            pass = colon >= 0 ? Uri.decode(userInfo.substring(colon + 1)) : "";
+            String authority = parsed.getHost();
+            if (parsed.getPort() > 0) {
+                authority += ":" + parsed.getPort();
+            }
+            cleanUrl = parsed.buildUpon().encodedAuthority(authority).build().toString();
+        } else {
+            cleanUrl = rawUrl;
+            user = username != null ? username : "";
+            pass = password != null ? password : "";
+        }
+
+        imageExecutor.execute(() -> {
+            OkHttpClient client = getHttpClient(user, pass);
+            Request req = new Request.Builder()
+                .url(cleanUrl)
+                .header("User-Agent", "TeloTV-Android/1.0")
+                .build();
+            try (Response resp = client.newCall(req).execute()) {
+                if (!resp.isSuccessful()) {
+                    call.reject("HTTP " + resp.code());
+                    return;
+                }
+                ResponseBody body = resp.body();
+                if (body == null) {
+                    call.reject("Empty image body");
+                    return;
+                }
+                byte[] bytes = body.bytes();
+                if (bytes.length == 0 || bytes.length > 2 * 1024 * 1024) {
+                    call.reject("Invalid image size");
+                    return;
+                }
+                String contentType = resp.header("Content-Type");
+                String mime = inferImageMime(contentType, bytes);
+                String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                JSObject res = new JSObject();
+                res.put("dataUrl", "data:" + mime + ";base64," + b64);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Image fetch failed");
+            }
+        });
+    }
+
+    private String inferImageMime(String headerType, byte[] bytes) {
+        if (headerType != null) {
+            String lower = headerType.toLowerCase(Locale.ROOT);
+            if (lower.contains("image/png")) return "image/png";
+            if (lower.contains("image/jpeg") || lower.contains("image/jpg")) return "image/jpeg";
+            if (lower.contains("image/webp")) return "image/webp";
+            if (lower.contains("image/gif")) return "image/gif";
+            if (lower.contains("image/svg")) return "image/svg+xml";
+        }
+        if (bytes.length >= 4 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
+            return "image/png";
+        }
+        if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8) {
+            return "image/jpeg";
+        }
+        return "image/png";
     }
 
     @PluginMethod
@@ -540,6 +925,7 @@ public class TeloExoPlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (exoPlayer != null) {
                 exoPlayer.setPlayWhenReady(!paused);
+                syncForegroundService();
             }
         });
         call.resolve();
@@ -676,6 +1062,18 @@ public class TeloExoPlayerPlugin extends Plugin {
 
     private void releaseInternal() {
         mainHandler.removeCallbacks(statsRunnable);
+        audioOnlyMode = false;
+        isInPipMode = false;
+        foregroundServiceRunning = false;
+
+        Activity activity = getActivity();
+        if (activity != null) {
+            try {
+                activity.stopService(new Intent(activity, TeloAudioForegroundService.class));
+            } catch (Exception ignored) {
+            }
+        }
+
         if (playerView != null) {
             playerView.setPlayer(null);
         }
@@ -688,13 +1086,30 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
             webView.setBackgroundColor(backdropColor);
         }
+        updateSystemPipParams();
     }
 
     @Override
     protected void handleOnPause() {
-        if (exoPlayer != null) {
+        Activity activity = getActivity();
+        boolean inSystemPip = isInPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity != null && activity.isInPictureInPictureMode());
+        if (inSystemPip || (audioOnlyMode && allowBackgroundAudio)) {
+            return;
+        }
+        // Only pause here on older devices where PiP didn't engage
+    }
+
+    @Override
+    protected void handleOnStop() {
+        Activity activity = getActivity();
+        boolean inSystemPip = isInPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity != null && activity.isInPictureInPictureMode());
+        if (inSystemPip || (audioOnlyMode && allowBackgroundAudio)) {
+            return;
+        }
+        if (exoPlayer != null && exoPlayer.getPlayWhenReady()) {
             exoPlayer.setPlayWhenReady(false);
         }
     }
@@ -702,5 +1117,6 @@ public class TeloExoPlayerPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         releaseInternal();
+        imageExecutor.shutdownNow();
     }
 }

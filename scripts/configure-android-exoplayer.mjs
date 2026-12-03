@@ -3,48 +3,91 @@ import path from 'node:path';
 
 const root = process.cwd();
 const androidAppDir = path.join(root, 'android', 'app');
+const javaSrcDir = path.join(root, 'android-native', 'java', 'com', 'telotv', 'client');
 const javaDestDir = path.join(androidAppDir, 'src', 'main', 'java', 'com', 'telotv', 'client');
-const layoutDestDir = path.join(androidAppDir, 'src', 'main', 'res', 'layout');
+const resSrcDir = path.join(root, 'android-native', 'res');
+const resDestDir = path.join(androidAppDir, 'src', 'main', 'res');
 
 fs.mkdirSync(javaDestDir, { recursive: true });
-fs.mkdirSync(layoutDestDir, { recursive: true });
+fs.mkdirSync(resDestDir, { recursive: true });
 
-// 1. Copy native Java classes & XML layout
-const filesToCopy = [
-  {
-    src: path.join(root, 'android-native', 'java', 'com', 'telotv', 'client', 'MainActivity.java'),
-    dest: path.join(javaDestDir, 'MainActivity.java'),
-  },
-  {
-    src: path.join(root, 'android-native', 'java', 'com', 'telotv', 'client', 'TeloExoPlayerPlugin.java'),
-    dest: path.join(javaDestDir, 'TeloExoPlayerPlugin.java'),
-  },
-  {
-    src: path.join(root, 'android-native', 'res', 'layout', 'layout_exo_player.xml'),
-    dest: path.join(layoutDestDir, 'layout_exo_player.xml'),
-  },
-];
-
-for (const { src, dest } of filesToCopy) {
-  fs.copyFileSync(src, dest);
-  console.log(`Copied ${path.relative(root, src)} -> ${path.relative(root, dest)}`);
+// 1. Copy all native Java classes
+for (const entry of fs.readdirSync(javaSrcDir, { withFileTypes: true })) {
+  if (entry.isFile() && entry.name.endsWith('.java')) {
+    const src = path.join(javaSrcDir, entry.name);
+    const dest = path.join(javaDestDir, entry.name);
+    fs.copyFileSync(src, dest);
+    console.log(`Copied ${path.relative(root, src)} -> ${path.relative(root, dest)}`);
+  }
 }
 
-// 2. Patch AndroidManifest.xml (cleartext HTTP LAN + rotation configChanges without recreating Activity)
+// 2. Copy all native resources (layouts, mipmaps, adaptive icon XMLs, launcher background color)
+if (fs.existsSync(resSrcDir)) {
+  fs.cpSync(resSrcDir, resDestDir, { recursive: true, force: true });
+  console.log(`Copied ${path.relative(root, resSrcDir)} -> ${path.relative(root, resDestDir)}`);
+}
+
+// 3. Patch AndroidManifest.xml (Permissions, FGS MediaPlayback Service, Cleartext LAN, PiP & configChanges)
 const manifestPath = path.join(androidAppDir, 'src', 'main', 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
+
+const requiredPermissions = [
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+  'android.permission.WAKE_LOCK',
+  'android.permission.POST_NOTIFICATIONS',
+];
+
+for (const perm of requiredPermissions) {
+  if (!manifest.includes(perm)) {
+    manifest = manifest.replace(
+      '<application',
+      `<uses-permission android:name="${perm}" />\n\n    <application`
+    );
+  }
+}
+
 if (!manifest.includes('android:usesCleartextTraffic="true"')) {
   manifest = manifest.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
 }
+
 if (!manifest.includes('android:supportsPictureInPicture')) {
   manifest = manifest.replace(
     /<activity\b/,
     '<activity\n            android:supportsPictureInPicture="true"'
   );
 }
-fs.writeFileSync(manifestPath, manifest, 'utf8');
 
-// 3. Patch android/app/build.gradle with Media3 + Jellyfin FFmpeg + OkHttp Digest
+if (!manifest.includes('android:launchMode=')) {
+  manifest = manifest.replace(
+    /<activity\b/,
+    '<activity\n            android:launchMode="singleTask"'
+  );
+}
+
+manifest = manifest.replace(/android:configChanges="([^"]*)"/, (_m, existing) => {
+  const parts = existing.split('|').map((s) => s.trim()).filter(Boolean);
+  for (const needed of ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation']) {
+    if (!parts.includes(needed)) parts.push(needed);
+  }
+  return `android:configChanges="${parts.join('|')}"`;
+});
+
+if (!manifest.includes('TeloAudioForegroundService')) {
+  manifest = manifest.replace(
+    '</application>',
+    `        <service
+            android:name="com.telotv.client.TeloAudioForegroundService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="false" />
+    </application>`
+  );
+}
+
+fs.writeFileSync(manifestPath, manifest, 'utf8');
+console.log('Patched AndroidManifest.xml with PiP, cleartext LAN, and MediaPlayback foreground service');
+
+// 4. Patch android/app/build.gradle with Media3 1.8.0 + NextLib FFmpeg + OkHttp Digest
 const appGradlePath = path.join(androidAppDir, 'build.gradle');
 let appGradle = fs.readFileSync(appGradlePath, 'utf8');
 
@@ -74,11 +117,11 @@ if (!appGradle.includes('androidx.media3:media3-exoplayer')) {
   console.log('Injected Media3 ExoPlayer & FFmpeg dependencies into android/app/build.gradle');
 }
 
-// 4. Ensure mavenCentral() & google() exist in android/build.gradle
+// 5. Ensure mavenCentral() & google() exist in android/build.gradle
 const rootGradlePath = path.join(root, 'android', 'build.gradle');
 let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
 if (!rootGradle.includes('mavenCentral()')) {
   rootGradle = rootGradle.replace('google()', 'google()\n        mavenCentral()');
   fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
 }
-console.log('Android ExoPlayer native configuration completed.');
+console.log('Android ExoPlayer, PiP, Background Audio & Icon configuration completed.');

@@ -398,11 +398,32 @@ export function buildDvrStreamUrl(
   };
 }
 
-export function buildChannelIconUrl(profile: TvhServerProfile, icon?: string): string | undefined {
-  if (!icon) return undefined;
-  if (/^https?:\/\//i.test(icon)) return icon;
-  const clean = icon.startsWith('/') ? icon : `/${icon}`;
-  return resolveTvhResourceUrl(profile, clean);
+export function pickChannelIconSource(iconPublicUrl?: string, icon?: string): string | undefined {
+  const candidates = [iconPublicUrl, icon];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('picon://') || lower.startsWith('file://')) {
+      continue;
+    }
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function buildChannelIconUrl(
+  profile: TvhServerProfile,
+  icon?: string,
+  omitAuthInUrl = false
+): string | undefined {
+  const trimmed = icon?.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('picon://') || lower.startsWith('file://')) return undefined;
+  if (/^(https?:\/\/|data:)/i.test(trimmed)) return trimmed;
+  const clean = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return resolveTvhResourceUrl(profile, clean, omitAuthInUrl);
 }
 
 export async function fetchServerInfo(profile: TvhServerProfile): Promise<TvhServerInfo> {

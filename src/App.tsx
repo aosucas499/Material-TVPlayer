@@ -12,7 +12,7 @@ import {
 import { ChannelListView } from './components/ChannelListView';
 import { DvrRecordingsView } from './components/DvrRecordingsView';
 import { EpgGuideView } from './components/EpgGuideView';
-import { ModernPlayer } from './components/ModernPlayer';
+import { ModernPlayer, type PlayerMode } from './components/ModernPlayer';
 import { ServerSettingsModal } from './components/ServerSettingsModal';
 import { ServerStatusView } from './components/ServerStatusView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -114,10 +114,13 @@ export default function App() {
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<ActivePlayback | null>(null);
-  const [isPlayerMinimized, setIsPlayerMinimized] = useState(false);
+  const [playerMode, setPlayerMode] = useState<PlayerMode>('fullscreen');
+  const [allowBackgroundAudio, setAllowBackgroundAudio] = useState(true);
   const [showConnectModal, setShowConnectModal] = useState(false);
 
-  const isNativeExoActive = Boolean(playback && isExoPlayerAvailable());
+  const isNativeExoFullscreen = Boolean(
+    playback && playerMode === 'fullscreen' && isExoPlayerAvailable()
+  );
 
   // Apply Material You theme & accent to <html>
   useEffect(() => {
@@ -137,7 +140,7 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (isNativeExoActive) {
+    if (isNativeExoFullscreen) {
       root.classList.add('exo-native-active');
     } else {
       root.classList.remove('exo-native-active');
@@ -145,7 +148,7 @@ export default function App() {
     return () => {
       root.classList.remove('exo-native-active');
     };
-  }, [isNativeExoActive]);
+  }, [isNativeExoFullscreen]);
 
   const loadServerData = useCallback(async (profile: TvhServerProfile) => {
     setIsLoadingData(true);
@@ -270,13 +273,13 @@ export default function App() {
         channelNumber: channel.number,
         title: channel.name,
         subtitle: channel.groupTitle,
+        iconUrl: channel.icon_public_url || channel.icon,
         streamUrl: channel.directStreamUrl,
         rawStreamUrl: channel.directStreamUrl,
         mimeHint: lower.includes('.m3u8') ? 'hls' : lower.includes('.ts') ? 'mpegts' : 'native',
         isLive: true,
       });
-      setIsPlayerMinimized(false);
-      setActiveTab('channels');
+      setPlayerMode('fullscreen');
       return;
     }
 
@@ -301,8 +304,7 @@ export default function App() {
       isLive: true,
       profileUsed: usedProfile,
     });
-    setIsPlayerMinimized(false);
-    setActiveTab('channels');
+    setPlayerMode('fullscreen');
   };
 
   const handleSwitchPlayerProfile = (profileName: string) => {
@@ -332,7 +334,7 @@ export default function App() {
       mimeHint: 'native',
       isLive: false,
     });
-    setIsPlayerMinimized(false);
+    setPlayerMode('fullscreen');
   };
 
   const handleTestPublicStream = (url: string, title: string) => {
@@ -347,7 +349,7 @@ export default function App() {
       mimeHint: lower.includes('.m3u8') ? 'hls' : lower.includes('.ts') ? 'mpegts' : 'native',
       isLive: lower.includes('.m3u8'),
     });
-    setIsPlayerMinimized(false);
+    setPlayerMode('fullscreen');
   };
 
   const handleUploadM3uFile = async (file: File) => {
@@ -391,25 +393,21 @@ export default function App() {
     { id: 'settings', label: 'Ajustes', icon: <Settings className="w-5 h-5" /> },
   ];
 
-  // Auto-minimize player when switching away from Channels if playing
   const handleTabChange = (nextTab: NavTab) => {
-    if (playback && !isPlayerMinimized && nextTab !== 'channels') {
-      setIsPlayerMinimized(true);
-    }
     setActiveTab(nextTab);
   };
 
   return (
     <div
       className={`min-h-screen text-slate-900 dark:text-slate-100 flex flex-col ${
-        isNativeExoActive ? 'bg-transparent' : 'bg-slate-50 dark:bg-[#0F1115]'
+        isNativeExoFullscreen ? 'bg-transparent' : 'bg-slate-50 dark:bg-[#0F1115]'
       }`}
     >
       {/* Three-Zone Top Bar */}
       <header
         className={`sticky top-0 z-30 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8 ${
-          isNativeExoActive
-            ? 'bg-white dark:bg-[#0F1115]'
+          isNativeExoFullscreen
+            ? 'bg-transparent border-transparent opacity-0 pointer-events-none'
             : 'bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl'
         }`}
       >
@@ -465,7 +463,11 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 pb-24 md:pb-8 space-y-6">
+      <main
+        className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 md:pb-8 space-y-6 ${
+          playback && playerMode === 'audio' ? 'pb-36' : 'pb-24'
+        }`}
+      >
         {connectionError && (
           <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-rose-600 dark:text-rose-300">
             <span>{connectionError}</span>
@@ -479,21 +481,27 @@ export default function App() {
           </div>
         )}
 
-        {/* Active Player */}
+        {/* Active Player (Fullscreen or Compact Audio Bar) */}
         {playback && (
           <ModernPlayer
+            profile={activeProfile}
             playback={playback}
+            playerMode={playerMode}
+            allowBackgroundAudio={allowBackgroundAudio}
             channels={channels}
             nowPlayingMap={nowPlayingMap}
-            isMinimized={isPlayerMinimized}
-            onToggleMinimize={() => setIsPlayerMinimized((m) => !m)}
-            onClose={() => setPlayback(null)}
+            onSetMode={setPlayerMode}
+            onToggleBackgroundAudio={() => setAllowBackgroundAudio((b) => !b)}
+            onClose={() => {
+              setPlayback(null);
+              setPlayerMode('fullscreen');
+            }}
             onSelectChannel={handlePlayChannel}
             onSwitchProfile={handleSwitchPlayerProfile}
           />
         )}
 
-        <div className={isNativeExoActive ? 'relative z-10 bg-slate-50 dark:bg-[#0F1115]' : ''}>
+        <div className={isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : ''}>
         {activeTab === 'channels' && (
           <ChannelListView
             profile={activeProfile}
@@ -514,6 +522,7 @@ export default function App() {
 
         {activeTab === 'epg' && (
           <EpgGuideView
+            profile={activeProfile}
             channels={channels}
             events={epgEvents}
             isLoading={isLoadingData}

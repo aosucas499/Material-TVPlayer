@@ -37,6 +37,14 @@ export interface ExoErrorEvent {
   code: number;
 }
 
+export interface ExoPipEvent {
+  inPip: boolean;
+}
+
+export interface ExoSystemActionEvent {
+  action: 'play' | 'pause' | 'stop';
+}
+
 interface ListenerHandle {
   remove: () => Promise<void> | void;
 }
@@ -58,6 +66,15 @@ interface TeloExoPlayerNativePlugin {
     visible: boolean;
   }): Promise<void>;
   setThemeBackdrop(options: { color: string }): Promise<void>;
+  setAudioOnlyMode(options: { audioOnly: boolean; allowBackground: boolean }): Promise<void>;
+  setPipAllowed(options: { allowed: boolean }): Promise<void>;
+  enterPip(): Promise<void>;
+  setChannelMeta(options: { title: string; subtitle: string }): Promise<void>;
+  fetchImage(options: {
+    url: string;
+    username?: string;
+    password?: string;
+  }): Promise<{ dataUrl: string }>;
   setPaused(options: { paused: boolean }): Promise<void>;
   seekTo(options: { seconds: number }): Promise<void>;
   setVolume(options: { volume: number; muted: boolean }): Promise<void>;
@@ -121,6 +138,41 @@ export const nativeExoPlayer = {
     await plugin.setThemeBackdrop({ color });
   },
 
+  async setAudioOnlyMode(audioOnly: boolean, allowBackground: boolean): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.setAudioOnlyMode({ audioOnly, allowBackground });
+  },
+
+  async setPipAllowed(allowed: boolean): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.setPipAllowed({ allowed });
+  },
+
+  async enterPip(): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.enterPip();
+  },
+
+  async setChannelMeta(title: string, subtitle: string): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.setChannelMeta({ title, subtitle });
+  },
+
+  async fetchImage(
+    url: string,
+    username?: string,
+    password?: string
+  ): Promise<string | undefined> {
+    const plugin = getNativePlugin();
+    if (!plugin) return undefined;
+    const res = await plugin.fetchImage({ url, username, password });
+    return res?.dataUrl;
+  },
+
   async setPaused(paused: boolean): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;
@@ -182,7 +234,9 @@ export const nativeExoPlayer = {
       | 'videoSize'
       | 'tracksChanged'
       | 'stats'
-      | 'playerError',
+      | 'playerError'
+      | 'pipChanged'
+      | 'systemAction',
     cb: (data: T) => void
   ): Promise<ListenerHandle | null> {
     const plugin = getNativePlugin();
