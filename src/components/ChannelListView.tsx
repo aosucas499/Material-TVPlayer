@@ -4,7 +4,6 @@ import {
   Radio,
   Search,
   Server,
-  Smartphone,
   Star,
   Tv,
   Upload,
@@ -30,7 +29,6 @@ interface ChannelListViewProps {
   onToggleFavorite: (channelUuid: string) => void;
   onOpenConnect: () => void;
   onTestPublicStream: (url: string, title: string) => void;
-  onOpenAndroidGuide: () => void;
   onUploadM3uFile: (file: File) => void;
 }
 
@@ -83,7 +81,6 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
   onToggleFavorite,
   onOpenConnect,
   onTestPublicStream,
-  onOpenAndroidGuide,
   onUploadM3uFile,
 }) => {
   const [search, setSearch] = useState('');
@@ -150,14 +147,6 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
               >
                 <Play className="w-4 h-4" />
                 Probar reproductor
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAndroidGuide}
-                className="min-h-[44px] px-4 py-2.5 rounded-xl border border-white/20 text-slate-200 font-medium text-sm hover:bg-white/10 transition-colors flex items-center gap-2 whitespace-nowrap"
-              >
-                <Smartphone className="w-4 h-4" />
-                Instalar en Android sin cable
               </button>
             </div>
           </div>

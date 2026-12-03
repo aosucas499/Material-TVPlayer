@@ -6,11 +6,9 @@ import {
   Film,
   Server,
   Settings,
-  Smartphone,
   Tv,
   WifiOff,
 } from 'lucide-react';
-import { AndroidInstallModal } from './components/AndroidInstallModal';
 import { ChannelListView } from './components/ChannelListView';
 import { DvrRecordingsView } from './components/DvrRecordingsView';
 import { EpgGuideView } from './components/EpgGuideView';
@@ -117,7 +115,6 @@ export default function App() {
   const [playback, setPlayback] = useState<ActivePlayback | null>(null);
   const [isPlayerMinimized, setIsPlayerMinimized] = useState(false);
   const [showConnectModal, setShowConnectModal] = useState(false);
-  const [showAndroidModal, setShowAndroidModal] = useState(false);
 
   // Apply Material You theme & accent to <html>
   useEffect(() => {
@@ -478,7 +475,6 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onOpenConnect={() => setShowConnectModal(true)}
             onTestPublicStream={handleTestPublicStream}
-            onOpenAndroidGuide={() => setShowAndroidModal(true)}
             onUploadM3uFile={handleUploadM3uFile}
           />
         )}
@@ -536,37 +532,17 @@ export default function App() {
         )}
 
         {activeTab === 'settings' && (
-          <div className="space-y-6">
-            <ServerSettingsModal
-              profiles={profiles}
-              activeProfileId={activeProfileId}
-              theme={theme}
-              accent={accent}
-              onChangeTheme={setTheme}
-              onChangeAccent={setAccent}
-              onSaveProfile={handleSaveProfile}
-              onSelectProfile={handleSelectProfile}
-              onDeleteProfile={handleDeleteProfile}
-            />
-            <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                  Instalar en Android sin cable (WebAPK / APK)
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Instala TeloTV como app nativa en tu móvil o descarga el APK compilado con Capacitor.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAndroidModal(true)}
-                className="min-h-[44px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
-              >
-                <Smartphone className="w-4 h-4" />
-                Ver opciones Android
-              </button>
-            </div>
-          </div>
+          <ServerSettingsModal
+            profiles={profiles}
+            activeProfileId={activeProfileId}
+            theme={theme}
+            accent={accent}
+            onChangeTheme={setTheme}
+            onChangeAccent={setAccent}
+            onSaveProfile={handleSaveProfile}
+            onSelectProfile={handleSelectProfile}
+            onDeleteProfile={handleDeleteProfile}
+          />
         )}
       </main>
 
@@ -616,10 +592,6 @@ export default function App() {
           onDeleteProfile={handleDeleteProfile}
           onClose={() => setShowConnectModal(false)}
         />
-      )}
-
-      {showAndroidModal && (
-        <AndroidInstallModal onClose={() => setShowAndroidModal(false)} />
       )}
     </div>
   );
