@@ -38,7 +38,7 @@ if (!manifest.includes('android:usesCleartextTraffic="true"')) {
 }
 if (!manifest.includes('android:supportsPictureInPicture')) {
   manifest = manifest.replace(
-    '<activity',
+    /<activity\b/,
     '<activity\n            android:supportsPictureInPicture="true"'
   );
 }

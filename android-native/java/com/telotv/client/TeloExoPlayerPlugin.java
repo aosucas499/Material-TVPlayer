@@ -14,7 +14,6 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.OptIn;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -43,11 +42,11 @@ import androidx.media3.ui.PlayerView;
 
 import com.burgstaller.okhttp.AuthenticationCacheInterceptor;
 import com.burgstaller.okhttp.CachingAuthenticatorDecorator;
+import com.burgstaller.okhttp.DefaultRequestCacheKeyProvider;
 import com.burgstaller.okhttp.DispatchingAuthenticator;
 import com.burgstaller.okhttp.basic.BasicAuthenticator;
 import com.burgstaller.okhttp.digest.CachingAuthenticator;
 import com.burgstaller.okhttp.digest.Credentials;
-import com.burgstaller.okhttp.digest.DefaultRequestCacheKeyProvider;
 import com.burgstaller.okhttp.digest.DigestAuthenticator;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -145,7 +144,6 @@ public class TeloExoPlayerPlugin extends Plugin {
         webView.setBackgroundColor(Color.TRANSPARENT);
     }
 
-    @OptIn(markerClass = UnstableApi.class)
     private void ensurePlayerInstance(String username, String password) {
         if (exoPlayer != null) {
             exoPlayer.release();
@@ -169,7 +167,8 @@ public class TeloExoPlayerPlugin extends Plugin {
         DefaultExtractorsFactory extractorsFactory = new DefaultExtractorsFactory()
             .setTsExtractorTimestampSearchBytes(112800 * 2);
 
-        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(httpFactory, extractorsFactory);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(getContext(), extractorsFactory)
+            .setDataSourceFactory(httpFactory);
 
         exoPlayer = new ExoPlayer.Builder(getContext(), renderersFactory)
             .setLoadControl(loadControl)
