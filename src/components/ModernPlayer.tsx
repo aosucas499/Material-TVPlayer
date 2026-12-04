@@ -3,6 +3,7 @@ import Hls from 'hls.js';
 import mpegts from 'mpegts.js';
 import {
   Activity,
+  ArrowLeft,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -67,10 +68,10 @@ type AspectMode = 'contain' | 'cover' | 'fill';
 type PlayerTab = 'none' | 'tracks' | 'settings' | 'channels' | 'sleep';
 
 const TVH_STREAM_PROFILES = [
-  { id: 'pass', label: 'Directo (pass)' },
-  { id: 'webtv-h264-aac-mpegts', label: 'WebTV H.264 + AAC (MPEG-TS)' },
+  { id: 'matroska', label: 'Matroska (MKV · Predeterminado)' },
   { id: 'webtv-h264-aac-matroska', label: 'WebTV H.264 + AAC (Matroska)' },
-  { id: 'matroska', label: 'Matroska (MKV)' },
+  { id: 'webtv-h264-aac-mpegts', label: 'WebTV H.264 + AAC (MPEG-TS)' },
+  { id: 'pass', label: 'Directo (pass)' },
   { id: 'htsp', label: 'HTSP' },
 ];
 
@@ -363,6 +364,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         if (disposed) return;
         if (data.action === 'stop') {
           onClose();
+        } else if (data.action === 'backToAudio') {
+          setActivePopover('none');
+          onSetMode('audio');
         } else if (data.action === 'play') {
           setIsPlaying(true);
         } else if (data.action === 'pause') {
@@ -452,6 +456,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       hls.attachMedia(video);
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        hls.subtitleTrack = -1;
+        hls.subtitleDisplay = false;
         const levels = hls.levels.map((lvl, idx) => ({
           id: idx,
           label: lvl.height ? `${lvl.height}p` : `Nivel ${idx + 1}`,
@@ -478,6 +484,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       });
 
       hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+        if (hls.subtitleTrack !== -1 && !hls.subtitleDisplay) {
+          hls.subtitleTrack = -1;
+        }
         const subs = hls.subtitleTracks.map((t, idx) => ({
           id: idx,
           label: t.name || t.lang || `Subtítulo ${idx + 1}`,
@@ -834,6 +843,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       return;
     }
     if (hlsRef.current) {
+      hlsRef.current.subtitleDisplay = Boolean(track);
       hlsRef.current.subtitleTrack = track ? track.id : -1;
       setTelemetry((prev) => ({
         ...prev,
@@ -844,6 +854,18 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       }));
     }
   };
+
+  useEffect(() => {
+    if (playerMode !== 'fullscreen') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActivePopover('none');
+        onSetMode('audio');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [playerMode, onSetMode]);
 
   const videoFitClass =
     aspectMode === 'cover'
@@ -1067,12 +1089,12 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         onSetMode('audio');
                         setActivePopover('none');
                       }}
-                      title="Cambiar a modo audio"
-                      aria-label="Cambiar a modo audio"
-                      className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      title="Volver a la app"
+                      aria-label="Volver a la app"
+                      className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
-                      <Headphones className="w-4 h-4" />
-                      <span className="hidden sm:inline">Modo audio</span>
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Volver</span>
                     </button>
                     {(useNativeExo ||
                       (typeof document !== 'undefined' && document.pictureInPictureEnabled)) && (
@@ -1353,34 +1375,52 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {activePopover !== 'none' && (
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="absolute bottom-24 right-3 sm:right-5 z-30 w-72 max-h-80 overflow-y-auto rounded-2xl bg-[#171A21]/95 backdrop-blur-xl border border-white/15 p-3 text-slate-100 shadow-2xl"
+                  className={`absolute bottom-24 right-3 sm:right-5 z-30 max-h-96 overflow-y-auto rounded-2xl bg-[#171A21]/95 backdrop-blur-xl border border-white/15 p-3 text-slate-100 shadow-2xl ${
+                    activePopover === 'channels' ? 'w-80 sm:w-96' : 'w-72'
+                  }`}
                 >
                   {activePopover === 'channels' && (
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-slate-400 px-2 pb-1">
-                        Cambio rápido de canal
+                        Canales y emisión actual
                       </p>
-                      {channels.slice(0, 60).map((ch) => (
-                        <button
-                          key={ch.uuid}
-                          type="button"
-                          onClick={() => {
-                            onSelectChannel(ch);
-                            setActivePopover('none');
-                          }}
-                          className={`w-full text-left px-2 py-2 rounded-xl flex items-center gap-2.5 text-xs transition-colors ${
-                            ch.uuid === playback.channelUuid
-                              ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
-                              : 'hover:bg-white/10 text-slate-200'
-                          }`}
-                        >
-                          <ChannelLogo profile={profile} channel={ch} size="sm" />
-                          <span className="font-mono tabular-nums opacity-80 w-6 shrink-0">
-                            {ch.number}
-                          </span>
-                          <span className="truncate flex-1">{ch.name}</span>
-                        </button>
-                      ))}
+                      {channels.map((ch) => {
+                        const chNow = nowPlayingMap.get(ch.uuid);
+                        const isSelected = ch.uuid === playback.channelUuid;
+                        return (
+                          <button
+                            key={ch.uuid}
+                            type="button"
+                            onClick={() => {
+                              onSelectChannel(ch);
+                              setActivePopover('none');
+                            }}
+                            className={`w-full text-left px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-xs transition-colors ${
+                              isSelected
+                                ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
+                                : 'hover:bg-white/10 text-slate-200'
+                            }`}
+                          >
+                            <ChannelLogo profile={profile} channel={ch} size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono tabular-nums opacity-80 shrink-0">
+                                  {ch.number}
+                                </span>
+                                <span aria-hidden="true" className="opacity-50">·</span>
+                                <span className="truncate font-semibold">{ch.name}</span>
+                              </div>
+                              <p
+                                className={`text-[11px] truncate ${
+                                  isSelected ? 'opacity-90' : 'text-slate-400'
+                                }`}
+                              >
+                                {chNow ? `Ahora: ${chNow.title}` : ch.groupTitle || 'Emisión en directo'}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 

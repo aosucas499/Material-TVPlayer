@@ -38,11 +38,11 @@ interface ServerSettingsModalProps {
 }
 
 const STREAM_PROFILE_PRESETS = [
-  { value: 'pass', label: 'pass (Flujo original MPEG-TS)' },
-  { value: 'webtv-h264-aac-mpegts', label: 'webtv-h264-aac-mpegts (Transcodificado navegador)' },
+  { value: 'matroska', label: 'matroska (MKV · Predeterminado)' },
   { value: 'webtv-h264-aac-matroska', label: 'webtv-h264-aac-matroska (Matroska Web)' },
-  { value: 'matroska', label: 'matroska (MKV sin transcodificar)' },
-  { value: 'htsp', label: 'htsp (Perfil por defecto)' },
+  { value: 'webtv-h264-aac-mpegts', label: 'webtv-h264-aac-mpegts (Transcodificado navegador)' },
+  { value: 'pass', label: 'pass (Flujo original MPEG-TS)' },
+  { value: 'htsp', label: 'htsp (Perfil HTSP)' },
 ];
 
 export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
@@ -71,7 +71,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   const [username, setUsername] = useState(editingInitial?.username || '');
   const [password, setPassword] = useState(editingInitial?.password || '');
   const [streamProfile, setStreamProfile] = useState(
-    editingInitial?.streamProfile || (inNativeApk ? 'webtv-h264-aac-matroska' : 'webtv-h264-aac-mpegts')
+    editingInitial?.streamProfile || 'matroska'
   );
   const [m3uUrl, setM3uUrl] = useState(editingInitial?.m3uUrl || '');
   const [testState, setTestState] = useState<{
@@ -98,7 +98,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
     setServerUrl(inNativeApk ? 'http://192.168.1.50:9981' : 'https://');
     setUsername('');
     setPassword('');
-    setStreamProfile(inNativeApk ? 'webtv-h264-aac-matroska' : 'webtv-h264-aac-mpegts');
+    setStreamProfile('matroska');
     setM3uUrl('');
     setTestState({ status: 'idle' });
   };
@@ -110,7 +110,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
     serverUrl: serverUrl.trim(),
     username: username.trim(),
     password,
-    streamProfile: streamProfile.trim() || 'pass',
+    streamProfile: streamProfile.trim() || 'matroska',
     m3uUrl: m3uUrl.trim() || undefined,
   });
 

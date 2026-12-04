@@ -1,5 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, Clock, LayoutGrid, List, Play, Radio, Search, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calendar,
+  Clock,
+  LayoutGrid,
+  List,
+  Play,
+  Radio,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
 import { ChannelLogo } from './ChannelLogo';
 import type { TvhChannel, TvhEpgEvent, TvhServerProfile } from '../types/tvh';
 
@@ -10,9 +20,13 @@ interface EpgGuideViewProps {
   channels: TvhChannel[];
   events: TvhEpgEvent[];
   isLoading: boolean;
+  onRefreshEpg?: () => Promise<void> | void;
   onPlayChannel: (channel: TvhChannel) => void;
   onRecordEvent: (eventId: number) => Promise<void>;
 }
+
+const PIXELS_PER_HOUR = 240;
+const TOTAL_TIMELINE_WIDTH = 24 * PIXELS_PER_HOUR;
 
 function formatTime(unixSec: number): string {
   return new Date(unixSec * 1000).toLocaleTimeString([], {
@@ -21,11 +35,16 @@ function formatTime(unixSec: number): string {
   });
 }
 
+function formatHourTick(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
+
 export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   profile,
   channels,
   events,
   isLoading,
+  onRefreshEpg,
   onPlayChannel,
   onRecordEvent,
 }) => {
@@ -36,6 +55,9 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   const [recordingBusy, setRecordingBusy] = useState(false);
   const [recordToast, setRecordToast] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const didAutoScrollRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -58,23 +80,34 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     return map;
   }, [channels]);
 
-  // Now & Next grouped per channel
+  // Two-pass Now & Next grouping per channel so "Después" never overlaps "Ahora"
   const nowNextByChannel = useMemo(() => {
     const map = new Map<string, { now?: TvhEpgEvent; next?: TvhEpgEvent }>();
+
     for (const ev of events) {
       if (ev.stop <= nowSec) continue;
-      const entry = map.get(ev.channelUuid) || {};
       if (ev.start <= nowSec && ev.stop > nowSec) {
+        const entry = map.get(ev.channelUuid) || {};
         if (!entry.now || ev.start > entry.now.start) {
           entry.now = ev;
         }
-      } else if (ev.start > nowSec) {
+        map.set(ev.channelUuid, entry);
+      }
+    }
+
+    for (const ev of events) {
+      if (ev.stop <= nowSec) continue;
+      const entry = map.get(ev.channelUuid) || {};
+      if (entry.now && ev.eventId === entry.now.eventId) continue;
+      const minNextStart = entry.now ? entry.now.stop - 60 : nowSec;
+      if (ev.start > nowSec && ev.start >= minNextStart) {
         if (!entry.next || ev.start < entry.next.start) {
           entry.next = ev;
         }
+        map.set(ev.channelUuid, entry);
       }
-      map.set(ev.channelUuid, entry);
     }
+
     return map;
   }, [events, nowSec]);
 
@@ -105,13 +138,14 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     const q = search.trim().toLowerCase();
     const map = new Map<string, TvhEpgEvent[]>();
     for (const ev of events) {
-      if (ev.stop < dayBounds.startSec || ev.start > dayBounds.endSec) continue;
+      if (ev.stop <= dayBounds.startSec || ev.start >= dayBounds.endSec) continue;
       if (q) {
         const ch = channelMap.get(ev.channelUuid);
         const match =
           ev.title.toLowerCase().includes(q) ||
           (ev.description || '').toLowerCase().includes(q) ||
-          (ev.channelName || ch?.name || '').toLowerCase().includes(q);
+          (ev.channelName || ch?.name || '').toLowerCase().includes(q) ||
+          (ch ? String(ch.number).includes(q) : false);
         if (!match) continue;
       }
       const list = map.get(ev.channelUuid) || [];
@@ -123,6 +157,58 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     }
     return map;
   }, [events, dayBounds, search, channelMap]);
+
+  const timelineChannels = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return channels.filter((ch) => {
+      if (eventsByChannel.has(ch.uuid)) return true;
+      if (!q) return events.length > 0;
+      return ch.name.toLowerCase().includes(q) || String(ch.number).includes(q);
+    });
+  }, [channels, eventsByChannel, events.length, search]);
+
+  const nowMarkerLeftPx = useMemo(() => {
+    if (dayOffset !== 0) return null;
+    const offsetSec = nowSec - dayBounds.startSec;
+    if (offsetSec < 0 || offsetSec > 86400) return null;
+    return (offsetSec / 3600) * PIXELS_PER_HOUR;
+  }, [dayOffset, nowSec, dayBounds.startSec]);
+
+  const scrollToNow = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const container = timelineScrollRef.current;
+      if (!container) return;
+      const currentStart = new Date();
+      currentStart.setHours(0, 0, 0, 0);
+      const currentDayStartSec = Math.floor(currentStart.getTime() / 1000);
+      const offsetHours = Math.max(0, (Math.floor(Date.now() / 1000) - currentDayStartSec) / 3600);
+      const targetX = Math.max(0, offsetHours * PIXELS_PER_HOUR - 90);
+      container.scrollTo({ left: targetX, behavior });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (viewMode !== 'timeline') {
+      didAutoScrollRef.current = false;
+      return;
+    }
+    if (dayOffset === 0 && timelineChannels.length > 0 && !didAutoScrollRef.current) {
+      didAutoScrollRef.current = true;
+      const frame = window.requestAnimationFrame(() => scrollToNow('auto'));
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [viewMode, dayOffset, timelineChannels.length, scrollToNow]);
+
+  const handleJumpToNow = () => {
+    if (dayOffset !== 0) {
+      didAutoScrollRef.current = false;
+      setDayOffset(0);
+      window.setTimeout(() => scrollToNow('smooth'), 60);
+    } else {
+      scrollToNow('smooth');
+    }
+  };
 
   const handleRecord = async (eventId: number) => {
     setRecordingBusy(true);
@@ -139,16 +225,18 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     }
   };
 
+  const hourMarks = useMemo(() => Array.from({ length: 24 }, (_, h) => h), []);
+
   return (
     <div className="space-y-5">
-      {/* Mode Switcher + Search */}
+      {/* Mode Switcher + Day Selector + Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.06]">
             <button
               type="button"
               onClick={() => setViewMode('now_next')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'now_next'
                   ? 'bg-white dark:bg-[#171A21] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -160,7 +248,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('timeline')}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 viewMode === 'timeline'
                   ? 'bg-white dark:bg-[#171A21] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -187,7 +275,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                     key={offset}
                     type="button"
                     onClick={() => setDayOffset(offset)}
-                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
                       dayOffset === offset
                         ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
                         : 'bg-slate-200/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-white/10'
@@ -197,19 +285,42 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={handleJumpToNow}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] hover:border-[var(--m3-accent)] text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Clock className="w-3.5 h-3.5 text-[var(--m3-accent)]" />
+                Ir a ahora
+              </button>
             </div>
           )}
         </div>
 
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar canal o programa en la guía EPG..."
-            className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--m3-accent)]"
-          />
+        <div className="flex items-center gap-2 flex-1 lg:max-w-md">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar canal o programa en la guía EPG..."
+              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--m3-accent)]"
+            />
+          </div>
+          {onRefreshEpg && (
+            <button
+              type="button"
+              onClick={() => onRefreshEpg()}
+              disabled={isLoading}
+              aria-label="Actualizar guía EPG"
+              title="Actualizar guía EPG"
+              className="min-w-[44px] min-h-[44px] rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 hover:border-[var(--m3-accent)] text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -219,7 +330,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
         </div>
       )}
 
-      {isLoading && (
+      {isLoading && events.length === 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
           {Array.from({ length: 6 }).map((_, i) => (
             <div
@@ -231,7 +342,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
       )}
 
       {/* VIEW 1: Now & Next */}
-      {!isLoading && viewMode === 'now_next' && (
+      {!(isLoading && events.length === 0) && viewMode === 'now_next' && (
         <>
           {nowNextRows.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-10 text-center space-y-2">
@@ -276,11 +387,11 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                             </h3>
                           </div>
                           {now ? (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                               Quedan {remainingMin} min
                             </p>
                           ) : (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
                               Emisión en directo
                             </p>
                           )}
@@ -290,7 +401,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onPlayChannel(channel)}
-                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
                       >
                         <Play className="w-3.5 h-3.5" />
                         Ver
@@ -302,14 +413,14 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedEvent(now)}
-                        className="w-full text-left rounded-xl p-3 bg-slate-50 dark:bg-[#101319] border border-slate-200/80 dark:border-white/10 hover:border-[var(--m3-accent)]/60 transition-colors space-y-2"
+                        className="w-full min-h-[44px] text-left rounded-xl p-3 bg-slate-50 dark:bg-[#101319] border border-slate-200/80 dark:border-white/10 hover:border-[var(--m3-accent)]/60 transition-colors space-y-2"
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                          <span className="inline-flex items-center gap-1 font-semibold text-[var(--m3-accent)]">
-                            <Radio className="w-3 h-3" />
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--m3-accent)]">
+                            <Radio className="w-3.5 h-3.5" />
                             Ahora
                           </span>
-                          <span className="font-mono tabular-nums">
+                          <span className="font-mono font-semibold tabular-nums">
                             {formatTime(now.start)} – {formatTime(now.stop)}
                           </span>
                         </div>
@@ -325,42 +436,38 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                       </button>
                     ) : (
                       <div className="rounded-xl p-3 bg-slate-50 dark:bg-[#101319] border border-slate-200/70 dark:border-white/5 text-xs text-slate-500 dark:text-slate-400">
-                        Sin datos EPG de emisión actual
+                        Ahora · Sin datos EPG disponibles
                       </div>
                     )}
 
                     {/* Next Block */}
-                    <div className="border-t border-slate-100 dark:border-white/10 pt-2.5">
+                    <div className="border-t border-slate-100 dark:border-white/10 pt-2">
                       {next ? (
                         <button
                           type="button"
                           onClick={() => setSelectedEvent(next)}
-                          className="w-full text-left flex items-center justify-between gap-3 rounded-xl px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
+                          className="w-full min-h-[44px] text-left flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors"
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                               <span className="font-semibold text-slate-700 dark:text-slate-300">
                                 Después
+                                {Boolean(next.dvrUuid || next.dvrState) && (
+                                  <span className="text-rose-500 font-semibold"> · DVR</span>
+                                )}
                               </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums">
+                              <span className="font-mono font-medium tabular-nums text-slate-700 dark:text-slate-200 shrink-0">
                                 {formatTime(next.start)} – {formatTime(next.stop)}
                               </span>
-                              {Boolean(next.dvrUuid || next.dvrState) && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="font-semibold text-rose-500">DVR</span>
-                                </>
-                              )}
                             </div>
-                            <p className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate mt-0.5">
+                            <p className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
                               {next.title}
                             </p>
                           </div>
                         </button>
                       ) : (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 px-2 py-1">
-                          Después · Sin información adicional
+                        <p className="text-xs text-slate-500 dark:text-slate-400 px-2.5 py-2">
+                          Después · Sin información horaria disponible
                         </p>
                       )}
                     </div>
@@ -372,98 +479,194 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
         </>
       )}
 
-      {/* VIEW 2: Day Timeline */}
-      {!isLoading && viewMode === 'timeline' && eventsByChannel.size === 0 && (
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-10 text-center space-y-2">
-          <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
-          <p className="text-sm font-medium text-slate-900 dark:text-white">
-            Sin datos EPG disponibles para este día o filtro
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Conecta un servidor TVHeadend con guía DVB/XMLTV activa para explorar la parrilla horaria.
-          </p>
-        </div>
-      )}
+      {/* VIEW 2: Synchronized Hourly Grid (Parrilla horaria) */}
+      {!(isLoading && events.length === 0) &&
+        viewMode === 'timeline' &&
+        eventsByChannel.size === 0 && (
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-10 text-center space-y-2">
+            <Calendar className="w-8 h-8 text-slate-400 mx-auto" />
+            <p className="text-sm font-medium text-slate-900 dark:text-white">
+              Sin datos EPG disponibles para este día o filtro
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Conecta un servidor TVHeadend con guía DVB/XMLTV activa para explorar la parrilla horaria.
+            </p>
+          </div>
+        )}
 
-      {!isLoading && viewMode === 'timeline' && eventsByChannel.size > 0 && (
-        <div className="space-y-4">
-          {channels
-            .filter((ch) => eventsByChannel.has(ch.uuid))
-            .map((ch) => {
-              const chEvents = eventsByChannel.get(ch.uuid) || [];
-              return (
-                <div
-                  key={ch.uuid}
-                  className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] overflow-hidden"
-                >
-                  <div className="px-4 py-3 border-b border-slate-100 dark:border-white/10 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ChannelLogo profile={profile} channel={ch} size="sm" />
-                      <span className="font-mono text-xs font-semibold text-[var(--m3-accent)] tabular-nums shrink-0">
-                        {ch.number}
-                      </span>
-                      <span className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {ch.name}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onPlayChannel(ch)}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200 dark:hover:bg-white/10 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      Ver canal
-                    </button>
+      {!(isLoading && events.length === 0) &&
+        viewMode === 'timeline' &&
+        eventsByChannel.size > 0 && (
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] overflow-hidden">
+            <div
+              ref={timelineScrollRef}
+              className="overflow-auto max-h-[70vh] relative"
+            >
+              <div className="inline-flex flex-col min-w-full relative">
+                {/* Sticky Top Time Ruler */}
+                <div className="sticky top-0 z-30 flex border-b border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#12151C]">
+                  <div className="w-[140px] sm:w-[196px] shrink-0 sticky left-0 z-40 px-3 sm:px-4 py-2.5 bg-slate-100 dark:bg-[#12151C] border-r border-slate-200 dark:border-white/10 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Canales
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {formatTime(nowSec)}
+                    </span>
                   </div>
 
-                  <div className="flex gap-2.5 overflow-x-auto p-3">
-                    {chEvents.map((ev) => {
-                      const isCurrent = ev.start <= nowSec && ev.stop > nowSec;
-                      const isScheduled = Boolean(ev.dvrUuid || ev.dvrState);
-                      return (
-                        <button
-                          key={ev.eventId}
-                          type="button"
-                          onClick={() => setSelectedEvent(ev)}
-                          className={`min-w-[220px] max-w-[260px] text-left rounded-xl p-3 border transition-colors shrink-0 space-y-1.5 ${
-                            isCurrent
-                              ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)]'
-                              : 'bg-slate-50 dark:bg-[#101319] border-slate-200/80 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            <span>
-                              {formatTime(ev.start)} – {formatTime(ev.stop)}
-                            </span>
-                            {isCurrent && (
-                              <span className="inline-flex items-center gap-1 font-sans font-semibold text-[var(--m3-accent)]">
-                                <Radio className="w-3 h-3" />
-                                Ahora
-                              </span>
-                            )}
-                            {isScheduled && !isCurrent && (
-                              <span className="font-sans font-semibold text-rose-500">
-                                DVR
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs font-semibold text-slate-900 dark:text-white line-clamp-2">
-                            {ev.title}
-                          </p>
-                          {(ev.subtitle || ev.description) && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2">
-                              {ev.subtitle || ev.description}
-                            </p>
-                          )}
-                        </button>
-                      );
-                    })}
+                  <div
+                    className="relative h-10 shrink-0"
+                    style={{ width: `${TOTAL_TIMELINE_WIDTH}px` }}
+                  >
+                    {hourMarks.map((hour) => (
+                      <div
+                        key={hour}
+                        style={{
+                          left: `${hour * PIXELS_PER_HOUR}px`,
+                          width: `${PIXELS_PER_HOUR}px`,
+                        }}
+                        className="absolute inset-y-0 border-l border-slate-200 dark:border-white/10 px-2.5 flex items-center justify-between"
+                      >
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                          {formatHourTick(hour)}
+                        </span>
+                        <span className="font-mono text-[10px] tabular-nums text-slate-400 dark:text-slate-500">
+                          {String(hour).padStart(2, '0')}:30
+                        </span>
+                      </div>
+                    ))}
+
+                    {nowMarkerLeftPx !== null && (
+                      <div
+                        style={{ left: `${nowMarkerLeftPx}px` }}
+                        className="absolute top-0 bottom-0 z-20 -translate-x-1/2 pointer-events-none flex flex-col items-center justify-end pb-0.5"
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-mono text-[10px] font-bold tabular-nums shadow-sm whitespace-nowrap">
+                          Ahora · {formatTime(nowSec)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
-              );
-            })}
-        </div>
-      )}
+
+                {/* Channel Timeline Rows */}
+                <div className="relative divide-y divide-slate-100 dark:divide-white/10">
+                  {nowMarkerLeftPx !== null && (
+                    <div
+                      aria-hidden="true"
+                      style={{ left: `calc(140px + ${nowMarkerLeftPx}px)` }}
+                      className="sm:hidden absolute top-0 bottom-0 w-0.5 bg-[var(--m3-accent)]/70 z-10 pointer-events-none"
+                    />
+                  )}
+                  {nowMarkerLeftPx !== null && (
+                    <div
+                      aria-hidden="true"
+                      style={{ left: `calc(196px + ${nowMarkerLeftPx}px)` }}
+                      className="hidden sm:block absolute top-0 bottom-0 w-0.5 bg-[var(--m3-accent)]/70 z-10 pointer-events-none"
+                    />
+                  )}
+
+                  {timelineChannels.map((ch) => {
+                    const chEvents = eventsByChannel.get(ch.uuid) || [];
+                    return (
+                      <div key={ch.uuid} className="flex min-h-[72px]">
+                        {/* Sticky Left Channel Cell */}
+                        <button
+                          type="button"
+                          onClick={() => onPlayChannel(ch)}
+                          title={`Ver ${ch.name}`}
+                          className="w-[140px] sm:w-[196px] shrink-0 sticky left-0 z-20 px-2.5 sm:px-3.5 py-2 bg-white dark:bg-[#171A21] hover:bg-slate-50 dark:hover:bg-[#1E222B] border-r border-slate-200 dark:border-white/10 flex items-center gap-2.5 text-left transition-colors"
+                        >
+                          <ChannelLogo profile={profile} channel={ch} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <span className="block font-mono text-[11px] font-semibold text-[var(--m3-accent)] tabular-nums">
+                              {ch.number}
+                            </span>
+                            <span className="block font-display text-xs font-semibold text-slate-900 dark:text-white truncate">
+                              {ch.name}
+                            </span>
+                          </div>
+                        </button>
+
+                        {/* Proportional 24h Track */}
+                        <div
+                          className="relative shrink-0 bg-slate-50/50 dark:bg-[#101319]/60"
+                          style={{ width: `${TOTAL_TIMELINE_WIDTH}px` }}
+                        >
+                          {/* Subtle hourly vertical grid guidelines */}
+                          {hourMarks.map((hour) => (
+                            <div
+                              key={hour}
+                              aria-hidden="true"
+                              style={{ left: `${hour * PIXELS_PER_HOUR}px` }}
+                              className="absolute inset-y-0 border-l border-slate-200/60 dark:border-white/[0.04] pointer-events-none"
+                            />
+                          ))}
+
+                          {chEvents.length === 0 ? (
+                            <div className="h-full flex items-center px-4 text-xs text-slate-400 dark:text-slate-500">
+                              Sin eventos EPG en este día
+                            </div>
+                          ) : (
+                            chEvents.map((ev) => {
+                              const clampedStart = Math.max(ev.start, dayBounds.startSec);
+                              const clampedStop = Math.min(ev.stop, dayBounds.endSec);
+                              const durationSec = Math.max(300, clampedStop - clampedStart);
+                              const leftPx =
+                                ((clampedStart - dayBounds.startSec) / 3600) * PIXELS_PER_HOUR;
+                              const widthPx = Math.max(
+                                44,
+                                (durationSec / 3600) * PIXELS_PER_HOUR - 4
+                              );
+                              const isCurrent = ev.start <= nowSec && ev.stop > nowSec;
+                              const isScheduled = Boolean(ev.dvrUuid || ev.dvrState);
+
+                              return (
+                                <button
+                                  key={ev.eventId}
+                                  type="button"
+                                  onClick={() => setSelectedEvent(ev)}
+                                  style={{
+                                    left: `${leftPx + 2}px`,
+                                    width: `${widthPx}px`,
+                                  }}
+                                  className={`absolute top-1.5 bottom-1.5 rounded-xl px-2.5 py-1.5 border text-left transition-colors overflow-hidden flex flex-col justify-center gap-0.5 ${
+                                    isCurrent
+                                      ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)] z-[5]'
+                                      : 'bg-white dark:bg-[#171A21] border-slate-200/90 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/25'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-1.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                    <span className="truncate">
+                                      {formatTime(ev.start)} – {formatTime(ev.stop)}
+                                    </span>
+                                    {isCurrent && (
+                                      <span className="font-sans font-semibold text-[var(--m3-accent)] shrink-0">
+                                        Ahora
+                                      </span>
+                                    )}
+                                    {isScheduled && !isCurrent && (
+                                      <span className="font-sans font-semibold text-rose-500 shrink-0">
+                                        DVR
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                    {ev.title}
+                                  </p>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* Program Details Bottom Sheet / Modal */}
       {selectedEvent && (
@@ -507,7 +710,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                 type="button"
                 onClick={() => setSelectedEvent(null)}
                 aria-label="Cerrar detalle"
-                className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
+                className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -528,7 +731,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                     if (ch) onPlayChannel(ch);
                     setSelectedEvent(null);
                   }}
-                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold text-sm flex items-center justify-center gap-2"
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold text-sm flex items-center justify-center gap-2 whitespace-nowrap"
                 >
                   <Play className="w-4 h-4" />
                   Sintonizar canal
@@ -538,7 +741,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                 type="button"
                 disabled={recordingBusy}
                 onClick={() => handleRecord(selectedEvent.eventId)}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60"
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap"
               >
                 <Clock className="w-4 h-4" />
                 {recordingBusy ? 'Programando...' : 'Grabar programa'}

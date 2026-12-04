@@ -4,8 +4,11 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
-      - master
+      - '**'
+
+concurrency:
+  group: telotv-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
@@ -38,9 +41,11 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null || true
           "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Instalar dependencias y compilar web
+      - name: Instalar dependencias, validar tipos y compilar web
         run: |
           npm install --legacy-peer-deps
+          npm run lint
+          node --check scripts/configure-android-exoplayer.mjs
           npm run build
 
       - name: Inicializar Capacitor Android

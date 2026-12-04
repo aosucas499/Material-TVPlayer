@@ -322,28 +322,53 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
                     )}
                   </div>
 
-                  {nowEv ? (
+                  {nowEv || nextEv ? (
                     <div className="space-y-1">
-                      <p className="text-xs text-slate-700 dark:text-slate-200 truncate font-medium">
-                        {nowEv.title}
-                      </p>
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 h-1 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                          <div
-                            className="h-full bg-[var(--m3-accent)]"
-                            style={{ width: `${progress}%` }}
-                          />
-                        </div>
-                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                          {new Date(nowEv.stop * 1000).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
+                      {nowEv && (
+                        <>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs text-slate-700 dark:text-slate-200 truncate font-medium">
+                              {nowEv.title}
+                            </p>
+                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                              {new Date(nowEv.start * 1000).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}{' '}
+                              –{' '}
+                              {new Date(nowEv.stop * 1000).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <div className="h-1 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-[var(--m3-accent)]"
+                              style={{ width: `${progress}%` }}
+                            />
+                          </div>
+                        </>
+                      )}
                       {nextEv && (
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          Siguiente: {nextEv.title}
+                          <span className="font-semibold text-slate-600 dark:text-slate-300">
+                            Después
+                          </span>
+                          {' · '}
+                          <span className="font-mono tabular-nums">
+                            {new Date(nextEv.start * 1000).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                            –
+                            {new Date(nextEv.stop * 1000).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          {' · '}
+                          {nextEv.title}
                         </p>
                       )}
                     </div>

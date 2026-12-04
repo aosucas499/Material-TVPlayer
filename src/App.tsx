@@ -167,7 +167,7 @@ export default function App() {
         fetchServerInfo(profile),
         fetchChannels(profile),
         fetchChannelTags(profile),
-        fetchEpgGrid(profile, 1000).catch(() => []),
+        fetchEpgGrid(profile, 1500).catch(() => []),
       ]);
       setServerInfo(info);
       setChannels(chList);
@@ -205,23 +205,50 @@ export default function App() {
   }, [activeProfile, loadServerData]);
 
   // Now & Next EPG lookup maps
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [isRefreshingEpg, setIsRefreshingEpg] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const refreshEpg = useCallback(async () => {
+    if (!activeProfile || activeProfile.mode === 'm3u') return;
+    setIsRefreshingEpg(true);
+    try {
+      const epgList = await fetchEpgGrid(activeProfile, 1500);
+      setEpgEvents(epgList);
+      setNowSec(Math.floor(Date.now() / 1000));
+    } catch {
+      // Keep existing EPG data if manual refresh fails
+    } finally {
+      setIsRefreshingEpg(false);
+    }
+  }, [activeProfile]);
+
   const { nowPlayingMap, nextPlayingMap } = useMemo(() => {
     const nowMap = new Map<string, TvhEpgEvent>();
     const nextMap = new Map<string, TvhEpgEvent>();
-    const nowSec = Math.floor(Date.now() / 1000);
 
     for (const ev of epgEvents) {
+      if (ev.stop <= nowSec) continue;
       if (ev.start <= nowSec && ev.stop > nowSec) {
-        nowMap.set(ev.channelUuid, ev);
+        const existingNow = nowMap.get(ev.channelUuid);
+        if (!existingNow || ev.start > existingNow.start) {
+          nowMap.set(ev.channelUuid, ev);
+        }
       } else if (ev.start > nowSec) {
-        const existing = nextMap.get(ev.channelUuid);
-        if (!existing || ev.start < existing.start) {
+        const existingNext = nextMap.get(ev.channelUuid);
+        if (!existingNext || ev.start < existingNext.start) {
           nextMap.set(ev.channelUuid, ev);
         }
       }
     }
     return { nowPlayingMap: nowMap, nextPlayingMap: nextMap };
-  }, [epgEvents]);
+  }, [epgEvents, nowSec]);
 
   const handleSaveProfile = (profile: TvhServerProfile) => {
     setProfiles((prev) => {
@@ -525,7 +552,8 @@ export default function App() {
             profile={activeProfile}
             channels={channels}
             events={epgEvents}
-            isLoading={isLoadingData}
+            isLoading={isLoadingData || isRefreshingEpg}
+            onRefreshEpg={activeProfile?.mode !== 'm3u' ? refreshEpg : undefined}
             onPlayChannel={handlePlayChannel}
             onRecordEvent={async (eventId) => {
               if (!activeProfile) throw new Error('Conecta un servidor TVHeadend primero.');

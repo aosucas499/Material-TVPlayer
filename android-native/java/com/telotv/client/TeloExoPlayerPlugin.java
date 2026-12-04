@@ -259,6 +259,15 @@ public class TeloExoPlayerPlugin extends Plugin {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build();
 
+        // Disable subtitles by default when tuning channels
+        exoPlayer.setTrackSelectionParameters(
+            exoPlayer.getTrackSelectionParameters()
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+        );
+
         if (playerView != null) {
             playerView.setPlayer(exoPlayer);
         }
@@ -390,6 +399,20 @@ public class TeloExoPlayerPlugin extends Plugin {
             activity.setPictureInPictureParams(builder.build());
         } catch (Exception ignored) {
         }
+    }
+
+    public boolean handleFullscreenBackPress() {
+        if (exoPlayer != null && !audioOnlyMode && !isInPipMode) {
+            audioOnlyMode = true;
+            applyCurrentVideoLayout();
+            updateSystemPipParams();
+            syncForegroundService();
+            JSObject payload = new JSObject();
+            payload.put("action", "backToAudio");
+            notifyListeners("systemAction", payload);
+            return true;
+        }
+        return false;
     }
 
     public void handleUserLeaveHint() {

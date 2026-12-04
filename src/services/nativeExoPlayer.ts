@@ -42,7 +42,7 @@ export interface ExoPipEvent {
 }
 
 export interface ExoSystemActionEvent {
-  action: 'play' | 'pause' | 'stop';
+  action: 'play' | 'pause' | 'stop' | 'backToAudio';
 }
 
 interface ListenerHandle {

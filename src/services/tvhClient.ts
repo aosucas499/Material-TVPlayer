@@ -354,7 +354,7 @@ export function buildChannelStreamUrl(
     };
   }
 
-  const streamProfile = overrideStreamProfile ?? profile.streamProfile ?? 'pass';
+  const streamProfile = overrideStreamProfile ?? profile.streamProfile ?? 'matroska';
   const query = streamProfile ? `?profile=${encodeURIComponent(streamProfile)}` : '';
   const streamPath = `/stream/channel/${encodeURIComponent(channel.uuid)}${query}`;
 
@@ -467,13 +467,77 @@ export async function fetchEpgEvents(
 
 export async function fetchEpgGrid(
   profile: TvhServerProfile,
-  limit = 1200
+  limit = 1500
 ): Promise<TvhEpgEvent[]> {
-  const data = await callTvhApi<GridResponse<TvhEpgEvent>>(profile, '/api/epg/events/grid', {
-    limit,
-    start: 0,
-  });
-  return data.entries || [];
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayStartSec = Math.floor(startOfToday.getTime() / 1000);
+  const horizonSec = todayStartSec + 4 * 86400;
+  const pageSize = Math.max(500, Math.min(2000, limit));
+  const maxPages = 5;
+
+  const [nowRes, firstPage] = await Promise.all([
+    callTvhApi<GridResponse<TvhEpgEvent>>(profile, '/api/epg/events/grid', {
+      limit: 1000,
+      mode: 'now',
+    }).catch(() => ({ entries: [], total: 0 })),
+    callTvhApi<GridResponse<TvhEpgEvent>>(profile, '/api/epg/events/grid', {
+      limit: pageSize,
+      start: 0,
+      sort: 'start',
+      dir: 'ASC',
+    }),
+  ]);
+
+  const byEventId = new Map<number, TvhEpgEvent>();
+  const ingest = (entries: TvhEpgEvent[] | undefined) => {
+    for (const ev of entries || []) {
+      if (!ev || typeof ev.eventId !== 'number') continue;
+      if (ev.stop <= todayStartSec) continue;
+      if (ev.start > horizonSec) continue;
+      byEventId.set(ev.eventId, ev);
+    }
+  };
+
+  ingest(nowRes.entries);
+  ingest(firstPage.entries);
+
+  const total = typeof firstPage.total === 'number' ? firstPage.total : 0;
+  let offset = (firstPage.entries || []).length;
+  let page = 1;
+
+  while (offset > 0 && offset < total && page < maxPages) {
+    const lastInPrev = firstPage.entries?.[firstPage.entries.length - 1];
+    if (page === 1 && lastInPrev && lastInPrev.start > horizonSec) {
+      break;
+    }
+
+    const nextPage = await callTvhApi<GridResponse<TvhEpgEvent>>(
+      profile,
+      '/api/epg/events/grid',
+      {
+        limit: pageSize,
+        start: offset,
+        sort: 'start',
+        dir: 'ASC',
+      }
+    ).catch(() => null);
+
+    if (!nextPage || !nextPage.entries || nextPage.entries.length === 0) {
+      break;
+    }
+
+    ingest(nextPage.entries);
+    offset += nextPage.entries.length;
+    page += 1;
+
+    const lastEv = nextPage.entries[nextPage.entries.length - 1];
+    if (lastEv && lastEv.start > horizonSec) {
+      break;
+    }
+  }
+
+  return Array.from(byEventId.values()).sort((a, b) => a.start - b.start);
 }
 
 export async function fetchDvrEntries(
