@@ -592,6 +592,10 @@ export async function scheduleManualRecording(
   await callTvhApi(profile, '/api/dvr/entry/create', { conf }, 'POST');
 }
 
+export async function stopDvrEntry(profile: TvhServerProfile, uuid: string): Promise<void> {
+  await callTvhApi(profile, '/api/dvr/entry/stop', { uuid }, 'POST');
+}
+
 export async function cancelDvrEntry(profile: TvhServerProfile, uuid: string): Promise<void> {
   await callTvhApi(profile, '/api/dvr/entry/cancel', { uuid }, 'POST');
 }

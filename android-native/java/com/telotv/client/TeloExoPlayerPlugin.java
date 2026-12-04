@@ -1199,6 +1199,34 @@ public class TeloExoPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openExternalVideo(PluginCall call) {
+        String url = call.getString("url", "");
+        String title = call.getString("title", "Reproducir con");
+        if (url == null || url.isEmpty()) {
+            call.reject("Falta la URL del vídeo.");
+            return;
+        }
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("No hay actividad disponible.");
+            return;
+        }
+        try {
+            Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+            viewIntent.setDataAndType(Uri.parse(url), "video/*");
+            viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Intent chooser = Intent.createChooser(
+                viewIntent,
+                title != null && !title.isEmpty() ? title : "Reproducir con"
+            );
+            activity.startActivity(chooser);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(e.getMessage() != null ? e.getMessage() : "No hay reproductor externo disponible.");
+        }
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         getActivity().runOnUiThread(this::releaseInternal);
         call.resolve();

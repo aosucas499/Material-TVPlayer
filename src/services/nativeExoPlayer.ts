@@ -85,6 +85,7 @@ interface TeloExoPlayerNativePlugin {
   setFullscreen(options: { fullscreen: boolean; orientation?: 'landscape' | 'portrait' | 'unspecified' }): Promise<void>;
   setOrientation(options: { mode: 'landscape' | 'portrait' | 'unspecified' }): Promise<void>;
   setScreenBrightness(options: { brightness: number }): Promise<void>;
+  openExternalVideo(options: { url: string; title?: string }): Promise<void>;
   stop(): Promise<void>;
   addListener(
     eventName: string,
@@ -238,6 +239,12 @@ export const nativeExoPlayer = {
     const plugin = getNativePlugin();
     if (!plugin) return;
     await plugin.setScreenBrightness({ brightness });
+  },
+
+  async openExternalVideo(url: string, title?: string): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.openExternalVideo({ url, title });
   },
 
   async stop(): Promise<void> {

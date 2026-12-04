@@ -34,6 +34,7 @@ import {
   removeDvrEntry,
   scheduleManualRecording,
   scheduleRecordingByEvent,
+  stopDvrEntry,
 } from './services/tvhClient';
 import type {
   AccentPalette,
@@ -348,20 +349,56 @@ export default function App() {
       (typeof entry.title === 'string'
         ? entry.title
         : Object.values(entry.title || {})[0] || 'Grabación');
+    const matchedChannel = channels.find((c) => c.uuid === entry.channel);
+    const iconUrl = buildChannelIconUrl(
+      activeProfile,
+      entry.channel_icon || matchedChannel?.icon_public_url || matchedChannel?.icon
+    );
+    const urlLower = (entry.url || '').toLowerCase();
+    const mimeHint = urlLower.endsWith('.ts') ? 'mpegts' : 'native';
+
     setPlayback({
       kind: 'recording',
       id: entry.uuid,
       dvrUuid: entry.uuid,
+      channelUuid: matchedChannel?.uuid,
+      channelNumber: matchedChannel?.number,
       title,
       subtitle: entry.channelname,
+      iconUrl,
       streamUrl: playUrl,
       rawStreamUrl: rawUrl,
       username: activeProfile.username,
       password: activeProfile.password,
-      mimeHint: 'native',
+      mimeHint,
       isLive: false,
     });
     setPlayerMode('fullscreen');
+  };
+
+  const handlePlayRecordingExternal = async (
+    entry: TvhDvrEntry
+  ): Promise<'opened' | 'copied'> => {
+    if (!activeProfile) return 'copied';
+    const { rawUrl } = buildDvrStreamUrl(activeProfile, entry.uuid);
+    const title =
+      entry.disp_title ||
+      (typeof entry.title === 'string'
+        ? entry.title
+        : Object.values(entry.title || {})[0] || 'Grabación');
+
+    if (isExoPlayerAvailable()) {
+      await nativeExoPlayer.openExternalVideo(rawUrl, title);
+      return 'opened';
+    }
+    if (/android/i.test(navigator.userAgent)) {
+      const stripped = rawUrl.replace(/^https?:\/\//i, '');
+      const scheme = rawUrl.startsWith('https') ? 'https' : 'http';
+      window.location.href = `intent://${stripped}#Intent;scheme=${scheme};type=video/*;end`;
+      return 'opened';
+    }
+    await navigator.clipboard.writeText(rawUrl).catch(() => {});
+    return 'copied';
   };
 
   const handleTestPublicStream = (url: string, title: string) => {
@@ -387,18 +424,25 @@ export default function App() {
     setConnectionError(null);
   };
 
+  const [isRefreshingDvr, setIsRefreshingDvr] = useState(false);
+
   const refreshDvr = async () => {
-    if (!activeProfile) return;
-    const [up, fin, fail, auto] = await Promise.all([
-      fetchDvrEntries(activeProfile, 'upcoming').catch(() => []),
-      fetchDvrEntries(activeProfile, 'finished').catch(() => []),
-      fetchDvrEntries(activeProfile, 'failed').catch(() => []),
-      fetchAutoRecs(activeProfile).catch(() => []),
-    ]);
-    setDvrUpcoming(up);
-    setDvrFinished(fin);
-    setDvrFailed(fail);
-    setAutorecs(auto);
+    if (!activeProfile || activeProfile.mode === 'm3u') return;
+    setIsRefreshingDvr(true);
+    try {
+      const [up, fin, fail, auto] = await Promise.all([
+        fetchDvrEntries(activeProfile, 'upcoming').catch(() => []),
+        fetchDvrEntries(activeProfile, 'finished').catch(() => []),
+        fetchDvrEntries(activeProfile, 'failed').catch(() => []),
+        fetchAutoRecs(activeProfile).catch(() => []),
+      ]);
+      setDvrUpcoming(up);
+      setDvrFinished(fin);
+      setDvrFailed(fail);
+      setAutorecs(auto);
+    } finally {
+      setIsRefreshingDvr(false);
+    }
   };
 
   const refreshStatus = async () => {
@@ -422,6 +466,9 @@ export default function App() {
 
   const handleTabChange = (nextTab: NavTab) => {
     setActiveTab(nextTab);
+    if (nextTab === 'dvr' && activeProfile && activeProfile.mode !== 'm3u') {
+      refreshDvr();
+    }
   };
 
   return (
@@ -565,14 +612,21 @@ export default function App() {
 
         {activeTab === 'dvr' && (
           <DvrRecordingsView
+            profile={activeProfile}
             upcoming={dvrUpcoming}
             finished={dvrFinished}
             failed={dvrFailed}
             autorecs={autorecs}
             channels={channels}
-            isLoading={isLoadingData}
+            isLoading={isLoadingData || isRefreshingDvr}
             onRefresh={refreshDvr}
             onPlayRecording={handlePlayRecording}
+            onPlayExternal={handlePlayRecordingExternal}
+            onStopEntry={async (uuid) => {
+              if (!activeProfile) return;
+              await stopDvrEntry(activeProfile, uuid);
+              await refreshDvr();
+            }}
             onCancelEntry={async (uuid) => {
               if (!activeProfile) return;
               await cancelDvrEntry(activeProfile, uuid);

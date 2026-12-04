@@ -1,8 +1,25 @@
-import React, { useState } from 'react';
-import { CalendarPlus, Film, Play, RefreshCw, Trash2, X } from 'lucide-react';
-import type { TvhAutoRec, TvhChannel, TvhDvrEntry } from '../types/tvh';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CalendarPlus,
+  ExternalLink,
+  Film,
+  Play,
+  Radio,
+  RefreshCw,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ChannelLogo } from './ChannelLogo';
+import type {
+  TvhAutoRec,
+  TvhChannel,
+  TvhDvrEntry,
+  TvhServerProfile,
+} from '../types/tvh';
 
 interface DvrRecordingsViewProps {
+  profile: TvhServerProfile | null;
   upcoming: TvhDvrEntry[];
   finished: TvhDvrEntry[];
   failed: TvhDvrEntry[];
@@ -11,6 +28,8 @@ interface DvrRecordingsViewProps {
   isLoading: boolean;
   onRefresh: () => void;
   onPlayRecording: (entry: TvhDvrEntry) => void;
+  onPlayExternal: (entry: TvhDvrEntry) => Promise<'opened' | 'copied'>;
+  onStopEntry: (uuid: string) => Promise<void>;
   onCancelEntry: (uuid: string) => Promise<void>;
   onRemoveEntry: (uuid: string) => Promise<void>;
   onCreateManual: (payload: {
@@ -41,7 +60,19 @@ function formatDateRange(startSec: number, stopSec: number): string {
   return `${dateStr} · ${t1}–${t2}`;
 }
 
+function isActivelyRecording(entry: TvhDvrEntry, nowSec: number): boolean {
+  const sched = (entry.sched_status || '').toLowerCase();
+  const status = (entry.status || '').toLowerCase();
+  return (
+    sched === 'recording' ||
+    status.includes('recording') ||
+    status.includes('running') ||
+    (entry.start <= nowSec && entry.stop > nowSec && sched !== 'completed')
+  );
+}
+
 export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
+  profile,
   upcoming,
   finished,
   failed,
@@ -50,33 +81,62 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
   isLoading,
   onRefresh,
   onPlayRecording,
+  onPlayExternal,
+  onStopEntry,
   onCancelEntry,
   onRemoveEntry,
   onCreateManual,
 }) => {
-  const [tab, setTab] = useState<DvrTab>('finished');
+  const [tab, setTab] = useState<DvrTab>(() =>
+    finished.length === 0 && upcoming.length > 0 ? 'upcoming' : 'finished'
+  );
   const [showCreate, setShowCreate] = useState(false);
   const [manualChannel, setManualChannel] = useState(channels[0]?.uuid || '');
   const [manualTitle, setManualTitle] = useState('');
   const [manualStart, setManualStart] = useState('');
   const [manualMinutes, setManualMinutes] = useState(60);
-  const [busyUuid, setBusyUuid] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{ uuid: string; kind: string } | null>(null);
+  const [dvrToast, setDvrToast] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowSec(Math.floor(Date.now() / 1000));
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const channelMap = useMemo(() => {
+    const map = new Map<string, TvhChannel>();
+    for (const ch of channels) map.set(ch.uuid, ch);
+    return map;
+  }, [channels]);
 
   const activeList = tab === 'upcoming' ? upcoming : tab === 'finished' ? finished : failed;
+
+  const showToast = (text: string, isError = false) => {
+    setDvrToast({ text, isError });
+    window.setTimeout(() => setDvrToast(null), 3500);
+  };
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualChannel || !manualTitle.trim() || !manualStart) return;
     const startSec = Math.floor(new Date(manualStart).getTime() / 1000);
     const stopSec = startSec + manualMinutes * 60;
-    await onCreateManual({
-      channelUuid: manualChannel,
-      title: manualTitle.trim(),
-      startSec,
-      stopSec,
-    });
-    setShowCreate(false);
-    setManualTitle('');
+    try {
+      await onCreateManual({
+        channelUuid: manualChannel,
+        title: manualTitle.trim(),
+        startSec,
+        stopSec,
+      });
+      setShowCreate(false);
+      setManualTitle('');
+      showToast('Grabación programada en TVHeadend');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo programar la grabación', true);
+    }
   };
 
   return (
@@ -95,7 +155,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 tab === item.id
                   ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
                   : 'bg-slate-200/70 dark:bg-white/[0.06] text-slate-700 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-white/10'
@@ -111,7 +171,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
             type="button"
             onClick={onRefresh}
             aria-label="Actualizar grabaciones"
-            className="min-h-[40px] min-w-[40px] px-3 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center"
+            className="min-h-[44px] min-w-[44px] px-3 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center"
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -122,7 +182,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
                 setManualChannel(channels[0]?.uuid || '');
                 setShowCreate(true);
               }}
-              className="min-h-[40px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-2 whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0"
             >
               <CalendarPlus className="w-4 h-4" />
               Nueva grabación
@@ -130,6 +190,18 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
           )}
         </div>
       </div>
+
+      {dvrToast && (
+        <div
+          className={`rounded-xl px-4 py-3 text-sm font-medium border ${
+            dvrToast.isError
+              ? 'bg-rose-500/10 text-rose-500 border-rose-500/30'
+              : 'bg-[var(--m3-accent-soft)] text-[var(--m3-accent)] border-[var(--m3-accent)]/30'
+          }`}
+        >
+          {dvrToast.text}
+        </div>
+      )}
 
       {tab === 'autorec' ? (
         autorecs.length === 0 ? (
@@ -171,62 +243,160 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
         <div className="space-y-2.5">
           {activeList.map((entry) => {
             const title = getEntryTitle(entry);
-            const sizeMb = entry.filesize ? `${(entry.filesize / (1024 * 1024)).toFixed(0)} MB` : null;
+            const sizeMb =
+              entry.filesize && entry.filesize > 0
+                ? `${Math.max(1, Math.round(entry.filesize / (1024 * 1024)))} MB`
+                : null;
+            const recordingNow = tab === 'upcoming' && isActivelyRecording(entry, nowSec);
+            const hasPartialFile = (entry.filesize ?? 0) > 0 || Boolean(entry.url);
+            const canPlay =
+              tab === 'finished' ||
+              (tab === 'upcoming' && (recordingNow || (entry.filesize ?? 0) > 0)) ||
+              (tab === 'failed' && hasPartialFile);
+
+            const matchedCh = channelMap.get(entry.channel);
+            const logoChannel: TvhChannel = matchedCh || {
+              uuid: entry.channel || entry.uuid,
+              name: entry.channelname || 'TV',
+              number: 0,
+              icon: entry.channel_icon,
+            };
+            const isBusy = busyAction?.uuid === entry.uuid;
+
             return (
               <div
                 key={entry.uuid}
-                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
               >
-                <div className="min-w-0 space-y-1">
-                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
-                    {title}
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>{entry.channelname}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatDateRange(entry.start, entry.stop)}</span>
-                    {sizeMb && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{sizeMb}</span>
-                      </>
-                    )}
-                    {entry.status && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{entry.status}</span>
-                      </>
-                    )}
+                <div className="flex items-start sm:items-center gap-3 min-w-0">
+                  <ChannelLogo profile={profile} channel={logoChannel} size="md" />
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      {title}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      {recordingNow && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-rose-500">
+                            <Radio className="w-3.5 h-3.5" />
+                            Grabando ahora
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span>{entry.channelname}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {formatDateRange(entry.start, entry.stop)}
+                      </span>
+                      {sizeMb && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{sizeMb}</span>
+                        </>
+                      )}
+                      {entry.status && !recordingNow && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{entry.status}</span>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {tab === 'finished' && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canPlay && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onPlayRecording(entry)}
+                        className="min-h-[44px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-opacity"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        Reproducir
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          setBusyAction({ uuid: entry.uuid, kind: 'external' });
+                          try {
+                            const result = await onPlayExternal(entry);
+                            if (result === 'copied') {
+                              showToast('Enlace copiado para abrir en tu reproductor');
+                            }
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'No se pudo abrir en reproductor externo',
+                              true
+                            );
+                          } finally {
+                            setBusyAction(null);
+                          }
+                        }}
+                        title="Abrir en reproductor externo del móvil"
+                        className="min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-white/[0.08] hover:bg-slate-200 dark:hover:bg-white/15 text-slate-800 dark:text-slate-100 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Externo
+                      </button>
+                    </>
+                  )}
+
+                  {tab === 'upcoming' && recordingNow && (
                     <button
                       type="button"
-                      onClick={() => onPlayRecording(entry)}
-                      className="min-h-[40px] px-4 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        setBusyAction({ uuid: entry.uuid, kind: 'stop' });
+                        try {
+                          await onStopEntry(entry.uuid);
+                          showToast('Grabación detenida y guardada en Completadas');
+                        } catch (err) {
+                          showToast(
+                            err instanceof Error ? err.message : 'Error al parar la grabación',
+                            true
+                          );
+                        } finally {
+                          setBusyAction(null);
+                        }
+                      }}
+                      title="Detener grabación y guardar lo grabado hasta ahora"
+                      className="min-h-[44px] px-3.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-600 dark:text-amber-300 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
                     >
-                      <Play className="w-3.5 h-3.5" />
-                      Reproducir
+                      <Square className="w-3.5 h-3.5 fill-current" />
+                      {isBusy && busyAction?.kind === 'stop' ? 'Parando...' : 'Parar'}
                     </button>
                   )}
+
                   <button
                     type="button"
-                    disabled={busyUuid === entry.uuid}
+                    disabled={isBusy}
                     onClick={async () => {
-                      setBusyUuid(entry.uuid);
+                      const kind = tab === 'upcoming' ? 'cancel' : 'remove';
+                      setBusyAction({ uuid: entry.uuid, kind });
                       try {
                         if (tab === 'upcoming') {
                           await onCancelEntry(entry.uuid);
+                          showToast('Grabación cancelada');
                         } else {
                           await onRemoveEntry(entry.uuid);
+                          showToast('Grabación eliminada');
                         }
+                      } catch (err) {
+                        showToast(
+                          err instanceof Error ? err.message : 'No se pudo completar la acción',
+                          true
+                        );
                       } finally {
-                        setBusyUuid(null);
+                        setBusyAction(null);
                       }
                     }}
-                    className="min-h-[40px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-medium flex items-center gap-1.5"
+                    className="min-h-[44px] px-3.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     {tab === 'upcoming' ? 'Cancelar' : 'Eliminar'}
@@ -255,7 +425,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
-                className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
               >
                 <X className="w-4 h-4" />
               </button>

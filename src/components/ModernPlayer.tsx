@@ -878,15 +878,23 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     window.setTimeout(() => setCopiedUrl(false), 1800);
   };
 
-  const openExternalVlc = () => {
+  const openExternalVlc = async () => {
     const target = playback.rawStreamUrl || playback.streamUrl;
+    if (useNativeExo) {
+      try {
+        await nativeExoPlayer.openExternalVideo(target, playback.title);
+        return;
+      } catch {
+        // Fallback to URL copy if no external player activity exists
+      }
+    }
     const isAndroid = /android/i.test(navigator.userAgent);
     if (isAndroid) {
       const stripped = target.replace(/^https?:\/\//i, '');
       const scheme = target.startsWith('https') ? 'https' : 'http';
-      window.location.href = `intent://${stripped}#Intent;scheme=${scheme};type=video/*;package=org.videolan.vlc;end`;
+      window.location.href = `intent://${stripped}#Intent;scheme=${scheme};type=video/*;end`;
     } else {
-      copyStreamUrl();
+      await copyStreamUrl();
     }
   };
 
