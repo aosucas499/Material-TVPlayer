@@ -3,6 +3,7 @@ package com.telotv.client;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -17,6 +18,8 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
@@ -124,6 +127,9 @@ public class TeloExoPlayerPlugin extends Plugin {
     private boolean audioOnlyMode = false;
     private boolean allowBackgroundAudio = false;
     private boolean foregroundServiceRunning = false;
+    private boolean fullscreenActive = false;
+    private String requestedOrientation = "landscape";
+    private float desiredBrightness = -1f;
     private int videoWidth = 16;
     private int videoHeight = 9;
     private String channelTitle = "TeloTV";
@@ -181,12 +187,34 @@ public class TeloExoPlayerPlugin extends Plugin {
         return cachedHttpClient;
     }
 
-    private void ensureBackdropAndPlayerView() {
-        WebView webView = getBridge().getWebView();
+    private ViewGroup resolveRootContainer(WebView webView) {
+        Activity activity = getActivity();
+        if (activity != null) {
+            View content = activity.findViewById(android.R.id.content);
+            if (content instanceof ViewGroup) {
+                return (ViewGroup) content;
+            }
+        }
+        ViewParent parent = webView != null ? webView.getParent() : null;
+        return parent instanceof ViewGroup ? (ViewGroup) parent : null;
+    }
+
+    private void syncWebViewBackground(WebView webView, int color) {
         if (webView == null) return;
+        webView.setBackgroundColor(color);
+        Activity activity = getActivity();
+        View content = activity != null ? activity.findViewById(android.R.id.content) : null;
         ViewParent parent = webView.getParent();
-        if (!(parent instanceof ViewGroup)) return;
-        ViewGroup root = (ViewGroup) parent;
+        if (parent instanceof View && parent != content) {
+            ((View) parent).setBackgroundColor(color);
+        }
+    }
+
+    private void ensureBackdropAndPlayerView() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        ViewGroup root = resolveRootContainer(webView);
+        if (root == null) return;
 
         if (backdropContainer == null) {
             backdropContainer = new FrameLayout(getContext());
@@ -201,12 +229,16 @@ public class TeloExoPlayerPlugin extends Plugin {
         if (playerView == null) {
             LayoutInflater inflater = LayoutInflater.from(getContext());
             playerView = (PlayerView) inflater.inflate(R.layout.layout_exo_player, backdropContainer, false);
-            backdropContainer.addView(playerView, new FrameLayout.LayoutParams(1, 1));
+            playerView.setKeepScreenOn(true);
+            backdropContainer.addView(playerView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ));
         }
 
         backdropContainer.setBackgroundColor(audioOnlyMode ? backdropColor : Color.BLACK);
         backdropContainer.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
-        webView.setBackgroundColor(audioOnlyMode ? backdropColor : Color.TRANSPARENT);
+        syncWebViewBackground(webView, audioOnlyMode ? backdropColor : Color.TRANSPARENT);
     }
 
     private DefaultRenderersFactory buildRenderersFactory(boolean preferExtension) {
@@ -277,6 +309,7 @@ public class TeloExoPlayerPlugin extends Plugin {
             public void onPlaybackStateChanged(int playbackState) {
                 emitState(playbackState);
                 updateSystemPipParams();
+                applyWindowModes();
             }
 
             @Override
@@ -286,6 +319,7 @@ public class TeloExoPlayerPlugin extends Plugin {
                 notifyListeners("playingChanged", data);
                 updateSystemPipParams();
                 syncForegroundService();
+                applyWindowModes();
             }
 
             @Override
@@ -404,7 +438,9 @@ public class TeloExoPlayerPlugin extends Plugin {
     public boolean handleFullscreenBackPress() {
         if (exoPlayer != null && !audioOnlyMode && !isInPipMode) {
             audioOnlyMode = true;
+            fullscreenActive = false;
             applyCurrentVideoLayout();
+            applyWindowModes();
             updateSystemPipParams();
             syncForegroundService();
             JSObject payload = new JSObject();
@@ -465,11 +501,79 @@ public class TeloExoPlayerPlugin extends Plugin {
                 }
                 applyCurrentVideoLayout();
             }
+            applyWindowModes();
 
             JSObject payload = new JSObject();
             payload.put("inPip", inPip);
             notifyListeners("pipChanged", payload);
         });
+    }
+
+    public void reapplyWindowState() {
+        mainHandler.post(this::applyWindowModes);
+    }
+
+    private void applyWindowModes() {
+        Activity activity = getActivity();
+        if (activity == null) return;
+        Window window = activity.getWindow();
+        if (window == null) return;
+
+        boolean immersive = fullscreenActive && !audioOnlyMode && !isInPipMode;
+        boolean keepAwake = exoPlayer != null
+            && !audioOnlyMode
+            && !isInPipMode
+            && (exoPlayer.getPlayWhenReady()
+                || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING
+                || fullscreenActive);
+
+        if (keepAwake) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+        if (playerView != null) {
+            playerView.setKeepScreenOn(keepAwake);
+        }
+
+        WindowManager.LayoutParams lp = window.getAttributes();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode = immersive
+                ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+        }
+        lp.screenBrightness = (immersive && desiredBrightness >= 0f)
+            ? Math.max(0.05f, Math.min(1.0f, desiredBrightness))
+            : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+        window.setAttributes(lp);
+
+        WindowCompat.setDecorFitsSystemWindows(window, !immersive);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+            window,
+            window.getDecorView()
+        );
+        if (controller != null) {
+            if (immersive) {
+                controller.setSystemBarsBehavior(
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                );
+                controller.hide(WindowInsetsCompat.Type.systemBars());
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars());
+            }
+        }
+
+        if (immersive) {
+            if ("portrait".equals(requestedOrientation)) {
+                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+            } else if ("unspecified".equals(requestedOrientation)) {
+                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            } else {
+                activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            }
+        } else {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
     }
 
     private void applyCurrentVideoLayout() {
@@ -480,9 +584,7 @@ public class TeloExoPlayerPlugin extends Plugin {
             if (backdropContainer != null) {
                 backdropContainer.setVisibility(View.GONE);
             }
-            if (webView != null) {
-                webView.setBackgroundColor(backdropColor);
-            }
+            syncWebViewBackground(webView, backdropColor);
             playerView.setAlpha(0f);
             playerView.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
             return;
@@ -492,11 +594,9 @@ public class TeloExoPlayerPlugin extends Plugin {
             backdropContainer.setBackgroundColor(Color.BLACK);
             backdropContainer.setVisibility(View.VISIBLE);
         }
-        if (webView != null) {
-            webView.setBackgroundColor(Color.TRANSPARENT);
-        }
+        syncWebViewBackground(webView, Color.TRANSPARENT);
 
-        if (lastBoundW <= 1 || lastBoundH <= 1 || webView == null) {
+        if (fullscreenActive || lastBoundW <= 1 || lastBoundH <= 1 || webView == null) {
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -769,6 +869,7 @@ public class TeloExoPlayerPlugin extends Plugin {
         exoPlayer.setPlayWhenReady(true);
 
         applyCurrentVideoLayout();
+        applyWindowModes();
         updateSystemPipParams();
         syncForegroundService();
 
@@ -820,7 +921,11 @@ public class TeloExoPlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             audioOnlyMode = audioOnly;
             allowBackgroundAudio = allowBg;
+            if (audioOnly) {
+                fullscreenActive = false;
+            }
             applyCurrentVideoLayout();
+            applyWindowModes();
             updateSystemPipParams();
             syncForegroundService();
         });
@@ -948,6 +1053,7 @@ public class TeloExoPlayerPlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (exoPlayer != null) {
                 exoPlayer.setPlayWhenReady(!paused);
+                applyWindowModes();
                 syncForegroundService();
             }
         });
@@ -1060,19 +1166,34 @@ public class TeloExoPlayerPlugin extends Plugin {
     @PluginMethod
     public void setFullscreen(PluginCall call) {
         boolean fullscreen = Boolean.TRUE.equals(call.getBoolean("fullscreen", false));
+        String orientation = call.getString("orientation", null);
         getActivity().runOnUiThread(() -> {
-            Activity activity = getActivity();
-            if (activity == null) return;
-            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
-                activity.getWindow(),
-                activity.getWindow().getDecorView()
-            );
-            if (fullscreen) {
-                controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                controller.hide(WindowInsetsCompat.Type.systemBars());
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars());
+            fullscreenActive = fullscreen;
+            if (orientation != null && !orientation.isEmpty()) {
+                requestedOrientation = orientation;
             }
+            applyCurrentVideoLayout();
+            applyWindowModes();
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setOrientation(PluginCall call) {
+        String mode = call.getString("mode", "landscape");
+        getActivity().runOnUiThread(() -> {
+            requestedOrientation = mode != null && !mode.isEmpty() ? mode : "landscape";
+            applyWindowModes();
+        });
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setScreenBrightness(PluginCall call) {
+        Float value = call.getFloat("brightness", -1f);
+        getActivity().runOnUiThread(() -> {
+            desiredBrightness = value != null ? value : -1f;
+            applyWindowModes();
         });
         call.resolve();
     }
@@ -1088,6 +1209,9 @@ public class TeloExoPlayerPlugin extends Plugin {
         audioOnlyMode = false;
         isInPipMode = false;
         foregroundServiceRunning = false;
+        fullscreenActive = false;
+        requestedOrientation = "landscape";
+        desiredBrightness = -1f;
 
         Activity activity = getActivity();
         if (activity != null) {
@@ -1099,6 +1223,7 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         if (playerView != null) {
             playerView.setPlayer(null);
+            playerView.setKeepScreenOn(false);
         }
         if (exoPlayer != null) {
             exoPlayer.release();
@@ -1110,8 +1235,9 @@ public class TeloExoPlayerPlugin extends Plugin {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView != null) {
             webView.setVisibility(View.VISIBLE);
-            webView.setBackgroundColor(backdropColor);
+            syncWebViewBackground(webView, backdropColor);
         }
+        applyWindowModes();
         updateSystemPipParams();
     }
 

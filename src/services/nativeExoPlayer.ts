@@ -82,7 +82,9 @@ interface TeloExoPlayerNativePlugin {
   setAspectMode(options: { mode: 'contain' | 'cover' | 'fill' }): Promise<void>;
   selectAudioTrack(options: { groupIndex: number; trackIndex: number }): Promise<void>;
   selectSubtitleTrack(options: { groupIndex: number; trackIndex: number }): Promise<void>;
-  setFullscreen(options: { fullscreen: boolean }): Promise<void>;
+  setFullscreen(options: { fullscreen: boolean; orientation?: 'landscape' | 'portrait' | 'unspecified' }): Promise<void>;
+  setOrientation(options: { mode: 'landscape' | 'portrait' | 'unspecified' }): Promise<void>;
+  setScreenBrightness(options: { brightness: number }): Promise<void>;
   stop(): Promise<void>;
   addListener(
     eventName: string,
@@ -215,10 +217,27 @@ export const nativeExoPlayer = {
     await plugin.selectSubtitleTrack({ groupIndex, trackIndex });
   },
 
-  async setFullscreen(fullscreen: boolean): Promise<void> {
+  async setFullscreen(
+    fullscreen: boolean,
+    orientation?: 'landscape' | 'portrait' | 'unspecified'
+  ): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;
-    await plugin.setFullscreen({ fullscreen });
+    await plugin.setFullscreen(
+      orientation ? { fullscreen, orientation } : { fullscreen }
+    );
+  },
+
+  async setOrientation(mode: 'landscape' | 'portrait' | 'unspecified'): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.setOrientation({ mode });
+  },
+
+  async setScreenBrightness(brightness: number): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    await plugin.setScreenBrightness({ brightness });
   },
 
   async stop(): Promise<void> {

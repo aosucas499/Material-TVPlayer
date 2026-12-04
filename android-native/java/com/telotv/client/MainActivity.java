@@ -42,6 +42,17 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            TeloExoPlayerPlugin plugin = TeloExoPlayerPlugin.getActiveInstance();
+            if (plugin != null) {
+                plugin.reapplyWindowState();
+            }
+        }
+    }
+
+    @Override
     public void onPictureInPictureModeChanged(
         boolean isInPictureInPictureMode,
         @NonNull Configuration newConfig

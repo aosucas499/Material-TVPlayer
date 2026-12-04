@@ -22,6 +22,7 @@ import {
   Settings2,
   SlidersHorizontal,
   Subtitles,
+  Sun,
   Volume2,
   VolumeX,
   X,
@@ -127,6 +128,10 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
+  const [orientationMode, setOrientationMode] = useState<'landscape' | 'portrait'>('landscape');
+  const [brightness, setBrightness] = useState<number | null>(null);
+  const [showMobileBrightness, setShowMobileBrightness] = useState(false);
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
 
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
     engine: useNativeExo ? 'exoplayer' : 'idle',
@@ -181,14 +186,62 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     };
   }, [playback.streamUrl]);
 
-  // Sync native ExoPlayer fullscreen, audio-only mode, PiP availability & notification metadata
+  // Sync native ExoPlayer fullscreen, orientation, brightness, audio-only mode & PiP
   useEffect(() => {
     if (!useNativeExo) return;
     const isAudioMode = playerMode === 'audio';
-    nativeExoPlayer.setFullscreen(!isAudioMode && !isInSystemPip).catch(() => {});
+    nativeExoPlayer
+      .setFullscreen(!isAudioMode && !isInSystemPip, orientationMode)
+      .catch(() => {});
     nativeExoPlayer.setAudioOnlyMode(isAudioMode, allowBackgroundAudio).catch(() => {});
     nativeExoPlayer.setPipAllowed(!isAudioMode).catch(() => {});
-  }, [useNativeExo, playerMode, allowBackgroundAudio, isInSystemPip]);
+    nativeExoPlayer
+      .setScreenBrightness(!isAudioMode && !isInSystemPip && brightness !== null ? brightness : -1)
+      .catch(() => {});
+  }, [useNativeExo, playerMode, allowBackgroundAudio, isInSystemPip, orientationMode, brightness]);
+
+  // Keep screen awake on web browsers via Screen Wake Lock API during fullscreen video playback
+  useEffect(() => {
+    if (useNativeExo || typeof navigator === 'undefined') return;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    const shouldLock = playerMode === 'fullscreen' && isPlaying;
+
+    const releaseLock = () => {
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release().catch(() => {});
+        wakeLockRef.current = null;
+      }
+    };
+
+    const requestLock = async () => {
+      if (!shouldLock || !nav.wakeLock || document.visibilityState !== 'visible') return;
+      try {
+        releaseLock();
+        wakeLockRef.current = await nav.wakeLock.request('screen');
+      } catch {
+        // WakeLock may be blocked by browser policy or battery saver
+      }
+    };
+
+    if (shouldLock) {
+      requestLock();
+    } else {
+      releaseLock();
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && shouldLock) {
+        requestLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      releaseLock();
+    };
+  }, [useNativeExo, playerMode, isPlaying]);
 
   useEffect(() => {
     if (!useNativeExo) return;
@@ -776,6 +829,42 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     scheduleHudHide();
   };
 
+  const toggleOrientation = async () => {
+    const nextMode: 'landscape' | 'portrait' =
+      orientationMode === 'landscape' ? 'portrait' : 'landscape';
+    setOrientationMode(nextMode);
+    scheduleHudHide();
+    if (useNativeExo) {
+      await nativeExoPlayer.setOrientation(nextMode).catch(() => {});
+      return;
+    }
+    try {
+      if (containerRef.current && !document.fullscreenElement) {
+        await containerRef.current.requestFullscreen?.();
+      }
+      const orient = screen.orientation as ScreenOrientation & {
+        lock?: (o: 'landscape' | 'portrait') => Promise<void>;
+      };
+      await orient?.lock?.(nextMode);
+    } catch {
+      // Browser orientation lock requires fullscreen/gesture on supported devices
+    }
+  };
+
+  const enterWebFullscreen = async () => {
+    if (useNativeExo || !containerRef.current) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await containerRef.current.requestFullscreen();
+      }
+    } catch {
+      // Ignore unsupported fullscreen errors
+    }
+    scheduleHudHide();
+  };
+
   const zapChannel = (direction: -1 | 1) => {
     if (channels.length === 0 || currentChannelIndex === -1) return;
     const nextIdx = (currentChannelIndex + direction + channels.length) % channels.length;
@@ -911,6 +1000,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
             <video
               ref={videoRef}
               playsInline
+              style={
+                brightness !== null
+                  ? { filter: `brightness(${Math.max(0.25, Math.min(1.2, brightness * 1.15))})` }
+                  : undefined
+              }
               className={`w-full h-full ${videoFitClass}`}
             />
           )}
@@ -1049,7 +1143,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Auto-Hiding Top Bar Scrim */}
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 top-0 z-20 p-3 sm:p-5 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
+                className={`absolute inset-x-0 top-0 z-20 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
                   showHud || activePopover !== 'none'
                     ? 'opacity-100'
                     : 'opacity-0 pointer-events-none'
@@ -1091,11 +1185,36 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       }}
                       title="Volver a la app"
                       aria-label="Volver a la app"
-                      className="min-h-[40px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="min-h-[44px] px-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       <span>Volver</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={toggleOrientation}
+                      title={
+                        orientationMode === 'landscape'
+                          ? 'Cambiar a vertical'
+                          : 'Cambiar a horizontal'
+                      }
+                      aria-label="Girar orientación de pantalla"
+                      className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <RotateCw className="w-4 h-4" />
+                      <span className="hidden sm:inline">Girar</span>
+                    </button>
+                    {!useNativeExo && (
+                      <button
+                        type="button"
+                        onClick={enterWebFullscreen}
+                        title="Pantalla completa del navegador"
+                        aria-label="Pantalla completa del navegador"
+                        className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
+                      >
+                        <Maximize2 className="w-4 h-4" />
+                      </button>
+                    )}
                     {(useNativeExo ||
                       (typeof document !== 'undefined' && document.pictureInPictureEnabled)) && (
                       <button
@@ -1103,7 +1222,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         onClick={triggerPiP}
                         title="Ventana flotante (PiP)"
                         aria-label="Activar Picture-in-Picture"
-                        className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
+                        className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
                       >
                         <PictureInPicture2 className="w-4 h-4" />
                       </button>
@@ -1113,7 +1232,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       onClick={() => setShowStats((s) => !s)}
                       title="Estadísticas del stream"
                       aria-label="Estadísticas del stream"
-                      className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                      className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                         showStats ? 'bg-white/25 text-white' : 'text-slate-200 hover:bg-white/15'
                       }`}
                     >
@@ -1124,7 +1243,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       onClick={handleClosePlayer}
                       title="Cerrar reproductor"
                       aria-label="Cerrar reproductor"
-                      className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
+                      className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center transition-colors"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1135,12 +1254,49 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Auto-Hiding Bottom Bar Scrim */}
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 bottom-0 z-20 p-3 sm:p-5 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
+                className={`absolute inset-x-0 bottom-0 z-20 px-4 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
                   showHud || activePopover !== 'none'
                     ? 'opacity-100'
                     : 'opacity-0 pointer-events-none'
                 }`}
               >
+                {/* Mobile Portrait Expandable Brightness Strip */}
+                {showMobileBrightness && (
+                  <div className="sm:hidden mb-3 px-3 py-2 rounded-xl bg-black/70 border border-white/10 flex items-center gap-2.5">
+                    <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={brightness ?? 0.8}
+                      onChange={(e) => {
+                        setBrightness(Number(e.target.value));
+                        scheduleHudHide();
+                      }}
+                      aria-label="Brillo de pantalla"
+                      className="flex-1 accent-[var(--m3-accent)] h-1.5 cursor-pointer"
+                    />
+                    <span className="font-mono text-[11px] text-slate-200 tabular-nums w-9 text-right shrink-0">
+                      {brightness === null ? 'Auto' : `${Math.round(brightness * 100)}%`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBrightness(null);
+                        scheduleHudHide();
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${
+                        brightness === null
+                          ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
+                          : 'bg-white/10 text-slate-200'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                  </div>
+                )}
+
                 {/* Timeline / Progress */}
                 <div className="mb-2.5 flex items-center gap-3">
                   {playback.isLive ? (
@@ -1262,7 +1418,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       </>
                     )}
 
-                    <div className="hidden sm:flex items-center gap-1.5 ml-1">
+                    <div className="hidden md:flex items-center gap-1.5 ml-1">
                       <button
                         type="button"
                         onClick={() => setIsMuted((m) => !m)}
@@ -1286,12 +1442,69 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                           setIsMuted(false);
                         }}
                         aria-label="Volumen"
-                        className="w-20 accent-[var(--m3-accent)] h-1 cursor-pointer"
+                        className="w-16 lg:w-20 accent-[var(--m3-accent)] h-1 cursor-pointer"
                       />
+                    </div>
+
+                    {/* Landscape / Desktop Inline Brightness Control */}
+                    <div className="hidden sm:flex items-center gap-1.5 ml-1 pl-2 border-l border-white/15">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBrightness((prev) => (prev === null ? 0.9 : null));
+                          scheduleHudHide();
+                        }}
+                        title={
+                          brightness === null
+                            ? 'Brillo automático (pulsa para fijar)'
+                            : 'Restaurar brillo automático'
+                        }
+                        aria-label="Brillo automático o manual"
+                        className={`min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center transition-colors ${
+                          brightness !== null
+                            ? 'text-amber-300 bg-white/15'
+                            : 'text-slate-200 hover:bg-white/15'
+                        }`}
+                      >
+                        <Sun className="w-4 h-4" />
+                      </button>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={brightness ?? 0.8}
+                        onChange={(e) => {
+                          setBrightness(Number(e.target.value));
+                          scheduleHudHide();
+                        }}
+                        aria-label="Brillo de pantalla"
+                        className="w-16 lg:w-24 accent-[var(--m3-accent)] h-1 cursor-pointer"
+                      />
+                      <span className="font-mono text-[11px] text-slate-300 tabular-nums w-9 shrink-0">
+                        {brightness === null ? 'Auto' : `${Math.round(brightness * 100)}%`}
+                      </span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-1 sm:gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMobileBrightness((s) => !s);
+                        scheduleHudHide();
+                      }}
+                      title="Ajustar brillo"
+                      aria-label="Ajustar brillo"
+                      className={`sm:hidden min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                        showMobileBrightness || brightness !== null
+                          ? 'bg-white/20 text-amber-300'
+                          : 'text-slate-200 hover:bg-white/15'
+                      }`}
+                    >
+                      <Sun className="w-4 h-4" />
+                    </button>
+
                     {channels.length > 0 && (
                       <button
                         type="button"
@@ -1333,7 +1546,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       }
                       title="Temporizador de apagado"
                       aria-label="Temporizador de apagado"
-                      className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+                      className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
                         activePopover === 'sleep' || sleepMinutes !== null
                           ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
                           : 'text-slate-200 hover:bg-white/15'
@@ -1363,7 +1576,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       onClick={cycleAspect}
                       title={`Ajuste: ${aspectMode}`}
                       aria-label="Cambiar ajuste de pantalla"
-                      className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
+                      className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
                     >
                       <SlidersHorizontal className="w-4 h-4" />
                     </button>
