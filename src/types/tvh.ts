@@ -79,6 +79,7 @@ export interface TvhDvrEntry {
   errorcode?: number;
   errors?: number;
   filesize?: number;
+  filename?: string;
   url?: string;
   comment?: string;
 }
@@ -125,6 +126,8 @@ export interface ActivePlayback {
   iconUrl?: string;
   streamUrl: string;
   rawStreamUrl?: string;
+  fallbackStreamUrl?: string;
+  fallbackRawStreamUrl?: string;
   username?: string;
   password?: string;
   mimeHint?: 'hls' | 'mpegts' | 'native';

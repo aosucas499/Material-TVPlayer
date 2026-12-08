@@ -343,7 +343,10 @@ export default function App() {
 
   const handlePlayRecording = (entry: TvhDvrEntry) => {
     if (!activeProfile) return;
-    const { playUrl, rawUrl } = buildDvrStreamUrl(activeProfile, entry.uuid);
+    const { playUrl, rawUrl, fallbackPlayUrl, fallbackRawUrl } = buildDvrStreamUrl(
+      activeProfile,
+      entry
+    );
     const title =
       entry.disp_title ||
       (typeof entry.title === 'string'
@@ -354,8 +357,8 @@ export default function App() {
       activeProfile,
       entry.channel_icon || matchedChannel?.icon_public_url || matchedChannel?.icon
     );
-    const urlLower = (entry.url || '').toLowerCase();
-    const mimeHint = urlLower.endsWith('.ts') ? 'mpegts' : 'native';
+    const fileHint = (entry.filename || entry.url || '').toLowerCase();
+    const mimeHint = fileHint.endsWith('.ts') || fileHint.endsWith('.m2ts') ? 'mpegts' : 'native';
 
     setPlayback({
       kind: 'recording',
@@ -368,6 +371,8 @@ export default function App() {
       iconUrl,
       streamUrl: playUrl,
       rawStreamUrl: rawUrl,
+      fallbackStreamUrl: fallbackPlayUrl,
+      fallbackRawStreamUrl: fallbackRawUrl,
       username: activeProfile.username,
       password: activeProfile.password,
       mimeHint,
@@ -380,7 +385,7 @@ export default function App() {
     entry: TvhDvrEntry
   ): Promise<'opened' | 'copied'> => {
     if (!activeProfile) return 'copied';
-    const { rawUrl } = buildDvrStreamUrl(activeProfile, entry.uuid);
+    const { rawUrl } = buildDvrStreamUrl(activeProfile, entry);
     const title =
       entry.disp_title ||
       (typeof entry.title === 'string'

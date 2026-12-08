@@ -35,6 +35,7 @@ export interface ExoStatsEvent {
 export interface ExoErrorEvent {
   message: string;
   code: number;
+  httpStatus?: number;
 }
 
 export interface ExoPipEvent {
@@ -57,6 +58,7 @@ interface TeloExoPlayerNativePlugin {
     mimeHint?: string;
     volume?: number;
     isMuted?: boolean;
+    forceCompatible?: boolean;
   }): Promise<void>;
   setBounds(options: {
     x: number;
@@ -117,6 +119,7 @@ export const nativeExoPlayer = {
     mimeHint?: string;
     volume?: number;
     isMuted?: boolean;
+    forceCompatible?: boolean;
   }): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;

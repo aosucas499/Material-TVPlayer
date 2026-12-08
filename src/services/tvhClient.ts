@@ -381,20 +381,78 @@ export function buildChannelStreamUrl(
   };
 }
 
+function normalizeDvrRelativePath(
+  rawEntryUrl: string | undefined,
+  stripTicket: boolean
+): string | null {
+  const trimmed = rawEntryUrl?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed, 'http://tvh.local/');
+    if (parsed.origin !== 'http://tvh.local') return null;
+    let pathname = parsed.pathname.startsWith('/') ? parsed.pathname : `/${parsed.pathname}`;
+    if (pathname.startsWith('/stream/dvrfile/')) {
+      pathname = pathname.replace(/^\/stream/, '');
+    }
+    if (!pathname.startsWith('/dvrfile/')) return null;
+    if (stripTicket) {
+      parsed.searchParams.delete('ticket');
+    }
+    const qs = parsed.searchParams.toString();
+    return qs ? `${pathname}?${qs}` : pathname;
+  } catch {
+    return null;
+  }
+}
+
 export function buildDvrStreamUrl(
   profile: TvhServerProfile,
-  dvrUuid: string
-): { playUrl: string; rawUrl: string } {
-  const streamPath = `/stream/dvrfile/${encodeURIComponent(dvrUuid)}`;
+  entryOrUuid: TvhDvrEntry | string
+): {
+  playUrl: string;
+  rawUrl: string;
+  fallbackPlayUrl?: string;
+  fallbackRawUrl?: string;
+} {
+  const dvrUuid = typeof entryOrUuid === 'string' ? entryOrUuid : entryOrUuid.uuid;
+  const entryUrl = typeof entryOrUuid === 'string' ? undefined : entryOrUuid.url;
+
+  const canonicalPath = `/dvrfile/${encodeURIComponent(dvrUuid)}`;
+  const hasCreds = Boolean(profile.username);
+  const entryCleanPath = normalizeDvrRelativePath(entryUrl, hasCreds);
+  const entryRawPath = normalizeDvrRelativePath(entryUrl, false);
+
+  // When credentials are absent, a fresh entry ticket URL (if provided) may be required;
+  // when credentials are present, prefer canonical /dvrfile/<uuid> to avoid expired-ticket 400s.
+  const primaryPath =
+    !hasCreds && entryRawPath ? entryRawPath : canonicalPath;
+  const fallbackCandidate =
+    primaryPath !== canonicalPath
+      ? canonicalPath
+      : entryCleanPath && entryCleanPath !== canonicalPath
+      ? entryCleanPath
+      : entryRawPath && entryRawPath !== canonicalPath
+      ? entryRawPath
+      : undefined;
+
   const baseUrl = normalizeBaseUrl(profile.serverUrl);
-  const rawUrlObj = new URL(streamPath, `${baseUrl}/`);
-  if (profile.username) {
-    rawUrlObj.username = profile.username;
-    rawUrlObj.password = profile.password;
-  }
+  const buildRaw = (path: string): string => {
+    const url = new URL(path, `${baseUrl}/`);
+    if (profile.username) {
+      url.username = profile.username;
+      url.password = profile.password;
+    }
+    return url.toString();
+  };
+
+  const omitAuth = isNativeCapacitor();
   return {
-    playUrl: resolveTvhResourceUrl(profile, streamPath, isNativeCapacitor()),
-    rawUrl: rawUrlObj.toString(),
+    playUrl: resolveTvhResourceUrl(profile, primaryPath, omitAuth),
+    rawUrl: buildRaw(primaryPath),
+    fallbackPlayUrl: fallbackCandidate
+      ? resolveTvhResourceUrl(profile, fallbackCandidate, omitAuth)
+      : undefined,
+    fallbackRawUrl: fallbackCandidate ? buildRaw(fallbackCandidate) : undefined,
   };
 }
 

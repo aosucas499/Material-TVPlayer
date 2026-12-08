@@ -24,6 +24,7 @@ const ALLOWED_API_PATHS = new Set<string>([
   '/api/dvr/entry/grid_failed',
   '/api/dvr/entry/create',
   '/api/dvr/entry/create_by_event',
+  '/api/dvr/entry/stop',
   '/api/dvr/entry/cancel',
   '/api/dvr/entry/remove',
   '/api/dvr/autorec/grid',
@@ -38,7 +39,7 @@ const ALLOWED_API_PATHS = new Set<string>([
 const ALLOWED_PATH_PREFIXES = [
   '/stream/channel/',
   '/stream/channelid/',
-  '/stream/dvrfile/',
+  '/dvrfile/',
   '/imagecache/',
   '/playlist/',
 ];

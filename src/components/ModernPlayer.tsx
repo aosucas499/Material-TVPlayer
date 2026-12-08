@@ -17,6 +17,7 @@ import {
   PictureInPicture2,
   Play,
   Radio,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Settings2,
@@ -132,6 +133,16 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const [brightness, setBrightness] = useState<number | null>(null);
   const [showMobileBrightness, setShowMobileBrightness] = useState(false);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
+  const triedAutoFallbackRef = useRef(false);
+  const [retryState, setRetryState] = useState<{
+    urlOverride?: string;
+    rawUrlOverride?: string;
+    forceCompatible: boolean;
+    attempt: number;
+  }>({ forceCompatible: false, attempt: 0 });
+
+  const activeStreamUrl = retryState.urlOverride ?? playback.streamUrl;
+  const activeRawStreamUrl = retryState.rawUrlOverride ?? playback.rawStreamUrl;
 
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
     engine: useNativeExo ? 'exoplayer' : 'idle',
@@ -181,10 +192,12 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   useEffect(() => {
     setShowHud(false);
     setActivePopover('none');
+    triedAutoFallbackRef.current = false;
+    setRetryState({ forceCompatible: false, attempt: 0 });
     return () => {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
     };
-  }, [playback.streamUrl]);
+  }, [playback.id, playback.streamUrl]);
 
   // Sync native ExoPlayer fullscreen, orientation, brightness, audio-only mode & PiP
   useEffect(() => {
@@ -398,6 +411,20 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       });
       const h6 = await nativeExoPlayer.addListener<ExoErrorEvent>('playerError', (data) => {
         if (disposed) return;
+        if (
+          !triedAutoFallbackRef.current &&
+          playback.fallbackStreamUrl &&
+          playback.fallbackStreamUrl !== activeStreamUrl
+        ) {
+          triedAutoFallbackRef.current = true;
+          setRetryState((prev) => ({
+            urlOverride: playback.fallbackStreamUrl,
+            rawUrlOverride: playback.fallbackRawStreamUrl,
+            forceCompatible: true,
+            attempt: prev.attempt + 1,
+          }));
+          return;
+        }
         setIsBuffering(false);
         setIsPlaying(false);
         setErrorMsg(
@@ -434,12 +461,13 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       if (!disposed) {
         try {
           await nativeExoPlayer.play({
-            url: playback.streamUrl,
+            url: activeStreamUrl,
             username: playback.username,
             password: playback.password,
             mimeHint: playback.mimeHint || 'mpegts',
             volume,
             isMuted,
+            forceCompatible: retryState.forceCompatible,
           });
           syncNativeBounds();
         } catch (err) {
@@ -460,7 +488,15 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useNativeExo, playback.streamUrl, playback.username, playback.password, playback.mimeHint]);
+  }, [
+    useNativeExo,
+    activeStreamUrl,
+    retryState.attempt,
+    retryState.forceCompatible,
+    playback.username,
+    playback.password,
+    playback.mimeHint,
+  ]);
 
   // Attach web streaming engine when not running on native Android ExoPlayer
   useEffect(() => {
@@ -491,7 +527,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     setCurrentTime(0);
     setDuration(0);
 
-    const url = playback.streamUrl;
+    const url = activeStreamUrl;
     const isHls = playback.mimeHint === 'hls' || /\.m3u8(\?|$)/i.test(url);
     const isMpegTs = playback.mimeHint === 'mpegts' || /\.ts(\?|$)/i.test(url);
 
@@ -652,7 +688,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         mpegtsRef.current = null;
       }
     };
-  }, [useNativeExo, playback.streamUrl, playback.mimeHint, playback.isLive]);
+  }, [useNativeExo, activeStreamUrl, retryState.attempt, playback.mimeHint, playback.isLive]);
 
   // Sync volume, playback rate, and aspect ratio across web and ExoPlayer
   useEffect(() => {
@@ -698,6 +734,20 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       if (Number.isFinite(video.duration)) setDuration(video.duration);
     };
     const onError = () => {
+      if (
+        !triedAutoFallbackRef.current &&
+        playback.fallbackStreamUrl &&
+        playback.fallbackStreamUrl !== activeStreamUrl
+      ) {
+        triedAutoFallbackRef.current = true;
+        setRetryState((prev) => ({
+          urlOverride: playback.fallbackStreamUrl,
+          rawUrlOverride: playback.fallbackRawStreamUrl,
+          forceCompatible: true,
+          attempt: prev.attempt + 1,
+        }));
+        return;
+      }
       setIsBuffering(false);
       setErrorMsg(
         'Este formato de vídeo/audio no es compatible con el decodificador nativo del navegador. Cambia al perfil transcodificado WebTV H.264/AAC o ábrelo en VLC.'
@@ -872,14 +922,14 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   };
 
   const copyStreamUrl = async () => {
-    const textToCopy = playback.rawStreamUrl || playback.streamUrl;
+    const textToCopy = activeRawStreamUrl || activeStreamUrl;
     await navigator.clipboard.writeText(textToCopy).catch(() => {});
     setCopiedUrl(true);
     window.setTimeout(() => setCopiedUrl(false), 1800);
   };
 
   const openExternalVlc = async () => {
-    const target = playback.rawStreamUrl || playback.streamUrl;
+    const target = activeRawStreamUrl || activeStreamUrl;
     if (useNativeExo) {
       try {
         await nativeExoPlayer.openExternalVideo(target, playback.title);
@@ -896,6 +946,26 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     } else {
       await copyStreamUrl();
     }
+  };
+
+  const handleRetryCompatible = () => {
+    setErrorMsg(null);
+    setIsBuffering(true);
+    const hasDistinctFallback =
+      Boolean(playback.fallbackStreamUrl) && playback.fallbackStreamUrl !== playback.streamUrl;
+    const currentlyPrimary = activeStreamUrl === playback.streamUrl;
+    const nextUrl =
+      hasDistinctFallback && currentlyPrimary ? playback.fallbackStreamUrl : playback.streamUrl;
+    const nextRaw =
+      hasDistinctFallback && currentlyPrimary
+        ? playback.fallbackRawStreamUrl
+        : playback.rawStreamUrl;
+    setRetryState((prev) => ({
+      urlOverride: nextUrl,
+      rawUrlOverride: nextRaw,
+      forceCompatible: true,
+      attempt: prev.attempt + 1,
+    }));
   };
 
   const setHlsQuality = (levelId: number) => {
@@ -1109,7 +1179,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {playback.kind === 'channel' && (
+                      {playback.kind === 'channel' ? (
                         <>
                           <button
                             type="button"
@@ -1126,6 +1196,15 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                             Perfil H.264/AAC
                           </button>
                         </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleRetryCompatible}
+                          className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 transition-opacity flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Reintentar compatible
+                        </button>
                       )}
                       <button
                         type="button"

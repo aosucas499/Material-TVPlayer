@@ -41,6 +41,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.DefaultLoadControl;
@@ -120,6 +121,7 @@ public class TeloExoPlayerPlugin extends Plugin {
     private float currentVolume = 0.9f;
     private boolean currentMuted = false;
     private boolean retriedSoftwareRenderers = false;
+    private boolean retriedHttpCompatible = false;
     private boolean preferExtensionSession = false;
 
     private boolean pipAllowed = true;
@@ -185,6 +187,36 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         cachedHttpClient = builder.build();
         return cachedHttpClient;
+    }
+
+    private synchronized void resetHttpAuthCache() {
+        authCache.clear();
+        lastAuthKey = "";
+        cachedHttpClient = null;
+    }
+
+    private String sanitizeCompatibleDvrUrl(String url, boolean hasCreds) {
+        if (url == null || url.isEmpty()) return "";
+        String rewritten = url.replace("/stream/dvrfile/", "/dvrfile/");
+        if (!hasCreds || !rewritten.contains("/dvrfile/")) {
+            return rewritten;
+        }
+        try {
+            Uri uri = Uri.parse(rewritten);
+            if (uri.getQueryParameter("ticket") == null) {
+                return rewritten;
+            }
+            Uri.Builder builder = uri.buildUpon().clearQuery();
+            for (String name : uri.getQueryParameterNames()) {
+                if ("ticket".equalsIgnoreCase(name)) continue;
+                for (String value : uri.getQueryParameters(name)) {
+                    builder.appendQueryParameter(name, value);
+                }
+            }
+            return builder.build().toString();
+        } catch (Exception ignored) {
+            return rewritten;
+        }
     }
 
     private ViewGroup resolveRootContainer(WebView webView) {
@@ -342,6 +374,20 @@ public class TeloExoPlayerPlugin extends Plugin {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                int httpCode = extractHttpStatusCode(error);
+                if (!retriedHttpCompatible
+                    && !currentStreamUrl.isEmpty()
+                    && (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                        || httpCode == 400
+                        || httpCode == 401
+                        || httpCode == 416)) {
+                    retriedHttpCompatible = true;
+                    resetHttpAuthCache();
+                    currentStreamUrl = sanitizeCompatibleDvrUrl(currentStreamUrl, !currentUsername.isEmpty());
+                    preferExtensionSession = true;
+                    mainHandler.post(() -> startPlaybackInternal(true));
+                    return;
+                }
                 if (!retriedSoftwareRenderers && isDecoderError(error) && !currentStreamUrl.isEmpty()) {
                     retriedSoftwareRenderers = true;
                     preferExtensionSession = true;
@@ -349,11 +395,27 @@ public class TeloExoPlayerPlugin extends Plugin {
                     return;
                 }
                 JSObject data = new JSObject();
-                data.put("message", mapExoError(error));
+                data.put("message", mapExoError(error, httpCode));
                 data.put("code", error.errorCode);
+                if (httpCode > 0) {
+                    data.put("httpStatus", httpCode);
+                }
                 notifyListeners("playerError", data);
             }
         });
+    }
+
+    private int extractHttpStatusCode(Throwable throwable) {
+        Throwable cursor = throwable;
+        int depth = 0;
+        while (cursor != null && depth < 8) {
+            if (cursor instanceof HttpDataSource.InvalidResponseCodeException) {
+                return ((HttpDataSource.InvalidResponseCodeException) cursor).responseCode;
+            }
+            cursor = cursor.getCause();
+            depth++;
+        }
+        return -1;
     }
 
     private boolean isDecoderError(PlaybackException error) {
@@ -373,12 +435,24 @@ public class TeloExoPlayerPlugin extends Plugin {
         return combined.contains("decoder") || combined.contains("c2.") || combined.contains("mediacodec");
     }
 
-    private String mapExoError(PlaybackException error) {
+    private String mapExoError(PlaybackException error, int httpCode) {
         Throwable cause = error.getCause();
         String detail = cause != null && cause.getMessage() != null ? cause.getMessage() : error.getMessage();
         int code = error.errorCode;
-        if (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && detail != null && detail.contains("401")) {
-            return "TVHeadend rechazó el acceso (401). Verifica usuario y contraseña.";
+        if (httpCode == 400) {
+            return "TVHeadend rechazó la solicitud de grabación (HTTP 400). Comprueba el enlace o permisos DVR.";
+        }
+        if (httpCode == 401 || (code == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS && detail != null && detail.contains("401"))) {
+            return "TVHeadend rechazó el acceso (HTTP 401). Verifica usuario y contraseña.";
+        }
+        if (httpCode == 403) {
+            return "El usuario no tiene permisos en TVHeadend para ver esta grabación (HTTP 403).";
+        }
+        if (httpCode == 404) {
+            return "TVHeadend no encontró el archivo de la grabación en disco (HTTP 404).";
+        }
+        if (httpCode == 416) {
+            return "El servidor aún no permite este rango de lectura en la grabación (HTTP 416).";
         }
         if (code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) {
@@ -814,13 +888,14 @@ public class TeloExoPlayerPlugin extends Plugin {
         String mimeHint = call.getString("mimeHint", "mpegts");
         float volume = call.getFloat("volume", 0.9f);
         boolean isMuted = Boolean.TRUE.equals(call.getBoolean("isMuted", false));
+        boolean forceCompatible = Boolean.TRUE.equals(call.getBoolean("forceCompatible", false));
 
         if (rawUrl == null || rawUrl.isEmpty()) {
             call.reject("Falta la URL del stream.");
             return;
         }
 
-        final String finalUrl;
+        final String decodedUrl;
         final String finalUser;
         final String finalPass;
         Uri parsed = Uri.parse(rawUrl);
@@ -833,14 +908,20 @@ public class TeloExoPlayerPlugin extends Plugin {
             if (parsed.getPort() > 0) {
                 authority += ":" + parsed.getPort();
             }
-            finalUrl = parsed.buildUpon().encodedAuthority(authority).build().toString();
+            decodedUrl = parsed.buildUpon().encodedAuthority(authority).build().toString();
         } else {
-            finalUrl = rawUrl;
+            decodedUrl = rawUrl;
             finalUser = username != null ? username : "";
             finalPass = password != null ? password : "";
         }
 
+        final String finalUrl = sanitizeCompatibleDvrUrl(decodedUrl, !finalUser.isEmpty());
+
         getActivity().runOnUiThread(() -> {
+            if (forceCompatible) {
+                resetHttpAuthCache();
+                preferExtensionSession = true;
+            }
             currentStreamUrl = finalUrl;
             currentUsername = finalUser;
             currentPassword = finalPass;
@@ -848,8 +929,9 @@ public class TeloExoPlayerPlugin extends Plugin {
             currentVolume = volume;
             currentMuted = isMuted;
             retriedSoftwareRenderers = preferExtensionSession;
+            retriedHttpCompatible = forceCompatible;
 
-            startPlaybackInternal(preferExtensionSession);
+            startPlaybackInternal(preferExtensionSession || forceCompatible);
             call.resolve();
         });
     }
