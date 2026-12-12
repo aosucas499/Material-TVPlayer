@@ -35,6 +35,7 @@ import {
   type ExoErrorEvent,
   type ExoPipEvent,
   type ExoPlayingEvent,
+  type ExoRemoteKeyEvent,
   type ExoStateEvent,
   type ExoStatsEvent,
   type ExoSystemActionEvent,
@@ -59,6 +60,8 @@ interface ModernPlayerProps {
   allowBackgroundAudio: boolean;
   channels: TvhChannel[];
   nowPlayingMap: Map<string, TvhEpgEvent>;
+  isTvMode?: boolean;
+  onHudVisibilityChange?: (open: boolean) => void;
   onSetMode: (mode: PlayerMode) => void;
   onToggleBackgroundAudio: () => void;
   onClose: () => void;
@@ -96,6 +99,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   allowBackgroundAudio,
   channels,
   nowPlayingMap,
+  isTvMode = false,
+  onHudVisibilityChange,
   onSetMode,
   onToggleBackgroundAudio,
   onClose,
@@ -107,9 +112,12 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playBtnRef = useRef<HTMLButtonElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const mpegtsRef = useRef<mpegts.Player | null>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const zapBannerTimerRef = useRef<number | null>(null);
+  const digitTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef<{ time: number; side: 'left' | 'right' } | null>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -129,6 +137,12 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const [sleepRemaining, setSleepRemaining] = useState<number | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<string | null>(null);
+  const [zapBanner, setZapBanner] = useState<{
+    number?: number;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
+  const [digitBuffer, setDigitBuffer] = useState('');
   const [orientationMode, setOrientationMode] = useState<'landscape' | 'portrait'>('landscape');
   const [brightness, setBrightness] = useState<number | null>(null);
   const [showMobileBrightness, setShowMobileBrightness] = useState(false);
@@ -182,11 +196,49 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
     setShowHud(true);
     if (activePopover === 'none') {
-      hudTimerRef.current = window.setTimeout(() => {
-        setShowHud(false);
-      }, 3200);
+      hudTimerRef.current = window.setTimeout(
+        () => {
+          setShowHud(false);
+        },
+        isTvMode ? 5500 : 3200
+      );
     }
-  }, [activePopover]);
+  }, [activePopover, isTvMode]);
+
+  const showZapBannerForChannel = useCallback(
+    (ch: TvhChannel) => {
+      if (zapBannerTimerRef.current) window.clearTimeout(zapBannerTimerRef.current);
+      const ev = nowPlayingMap.get(ch.uuid);
+      setZapBanner({
+        number: ch.number,
+        title: ch.name,
+        subtitle: ev?.title || ch.groupTitle || 'Emisión en directo',
+      });
+      zapBannerTimerRef.current = window.setTimeout(() => {
+        setZapBanner(null);
+      }, 2400);
+    },
+    [nowPlayingMap]
+  );
+
+  // Notify parent when player HUD, popover, or error modal is open so TV D-Pad switches between zapping and UI navigation
+  useEffect(() => {
+    const uiOpen =
+      playerMode === 'fullscreen' &&
+      (showHud || activePopover !== 'none' || Boolean(errorMsg));
+    onHudVisibilityChange?.(uiOpen);
+  }, [playerMode, showHud, activePopover, errorMsg, onHudVisibilityChange]);
+
+  // Move focus onto Play/Pause button when HUD appears in TV mode
+  useEffect(() => {
+    if (!isTvMode || playerMode !== 'fullscreen' || !showHud || activePopover !== 'none' || errorMsg) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      playBtnRef.current?.focus();
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [isTvMode, playerMode, showHud, activePopover, errorMsg]);
 
   // Keep controls hidden initially on channel open per user preference (tap screen to reveal)
   useEffect(() => {
@@ -196,6 +248,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     setRetryState({ forceCompatible: false, attempt: 0 });
     return () => {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
+      if (zapBannerTimerRef.current) window.clearTimeout(zapBannerTimerRef.current);
+      if (digitTimerRef.current) window.clearTimeout(digitTimerRef.current);
     };
   }, [playback.id, playback.streamUrl]);
 
@@ -918,7 +972,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const zapChannel = (direction: -1 | 1) => {
     if (channels.length === 0 || currentChannelIndex === -1) return;
     const nextIdx = (currentChannelIndex + direction + channels.length) % channels.length;
-    onSelectChannel(channels[nextIdx]);
+    const target = channels[nextIdx];
+    showZapBannerForChannel(target);
+    onSelectChannel(target);
   };
 
   const copyStreamUrl = async () => {
@@ -1022,25 +1078,6 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (playerMode !== 'fullscreen') return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActivePopover('none');
-        onSetMode('audio');
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [playerMode, onSetMode]);
-
-  const videoFitClass =
-    aspectMode === 'cover'
-      ? 'object-cover'
-      : aspectMode === 'fill'
-      ? 'object-fill'
-      : 'object-contain';
-
   const handleClosePlayer = () => {
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
@@ -1051,6 +1088,236 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     }
     onClose();
   };
+
+  const tvActionsRef = useRef({
+    togglePlay,
+    seekBy,
+    zapChannel,
+    scheduleHudHide,
+    handleClosePlayer,
+    showZapBannerForChannel,
+    onSelectChannel,
+    onSetMode,
+    isPlaying,
+    isLive: playback.isLive,
+    isChannel: playback.kind === 'channel',
+    hasMultipleChannels: channels.length > 1,
+    channels,
+    showHud,
+    activePopover,
+    errorMsg,
+    isTvMode,
+  });
+
+  tvActionsRef.current = {
+    togglePlay,
+    seekBy,
+    zapChannel,
+    scheduleHudHide,
+    handleClosePlayer,
+    showZapBannerForChannel,
+    onSelectChannel,
+    onSetMode,
+    isPlaying,
+    isLive: playback.isLive,
+    isChannel: playback.kind === 'channel',
+    hasMultipleChannels: channels.length > 1,
+    channels,
+    showHud,
+    activePopover,
+    errorMsg,
+    isTvMode,
+  };
+
+  // Hardware Android TV remote keys forwarded from native layer
+  useEffect(() => {
+    if (!useNativeExo || playerMode !== 'fullscreen') return;
+    let active = true;
+    let handle: { remove: () => Promise<void> | void } | null = null;
+
+    nativeExoPlayer
+      .addListener<ExoRemoteKeyEvent>('remoteKey', (data) => {
+        if (!active) return;
+        const ctx = tvActionsRef.current;
+        switch (data.action) {
+          case 'channelUp':
+            if (ctx.isChannel && ctx.hasMultipleChannels) ctx.zapChannel(1);
+            break;
+          case 'channelDown':
+            if (ctx.isChannel && ctx.hasMultipleChannels) ctx.zapChannel(-1);
+            break;
+          case 'playPause':
+            ctx.togglePlay();
+            break;
+          case 'play':
+            if (!ctx.isPlaying) ctx.togglePlay();
+            break;
+          case 'pause':
+            if (ctx.isPlaying) ctx.togglePlay();
+            break;
+          case 'stop':
+            ctx.handleClosePlayer();
+            break;
+          case 'fastForward':
+            if (!ctx.isLive) ctx.seekBy(10);
+            break;
+          case 'rewind':
+            if (!ctx.isLive) ctx.seekBy(-10);
+            break;
+          case 'info':
+          case 'menu':
+            if (ctx.showHud && ctx.activePopover === 'none') {
+              setShowHud(false);
+            } else {
+              ctx.scheduleHudHide();
+            }
+            break;
+          case 'back':
+            if (ctx.errorMsg) {
+              ctx.handleClosePlayer();
+            } else if (ctx.activePopover !== 'none') {
+              setActivePopover('none');
+              ctx.scheduleHudHide();
+            } else if (ctx.showHud) {
+              setShowHud(false);
+            }
+            break;
+          default:
+            break;
+        }
+      })
+      .then((h) => {
+        handle = h;
+      });
+
+    return () => {
+      active = false;
+      if (handle) Promise.resolve(handle.remove()).catch(() => {});
+    };
+  }, [useNativeExo, playerMode]);
+
+  // WebView D-Pad zapping, seeking, numeric channel tuning, and Escape handling in fullscreen
+  useEffect(() => {
+    if (playerMode !== 'fullscreen') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const ctx = tvActionsRef.current;
+
+      if (ctx.errorMsg) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          ctx.handleClosePlayer();
+        }
+        return;
+      }
+
+      const uiOpen = ctx.showHud || ctx.activePopover !== 'none';
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (ctx.activePopover !== 'none') {
+          setActivePopover('none');
+          ctx.scheduleHudHide();
+        } else if (ctx.showHud) {
+          setShowHud(false);
+        } else if (ctx.isTvMode) {
+          ctx.handleClosePlayer();
+        } else {
+          ctx.onSetMode('audio');
+        }
+        return;
+      }
+
+      if (uiOpen) {
+        if (
+          ctx.isTvMode &&
+          ctx.activePopover === 'none' &&
+          (e.key === 'ArrowUp' ||
+            e.key === 'ArrowDown' ||
+            e.key === 'ArrowLeft' ||
+            e.key === 'ArrowRight' ||
+            e.key === 'Enter' ||
+            e.key === 'NumpadEnter')
+        ) {
+          ctx.scheduleHudHide();
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (ctx.isChannel && ctx.hasMultipleChannels) ctx.zapChannel(1);
+        else ctx.scheduleHudHide();
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (ctx.isChannel && ctx.hasMultipleChannels) ctx.zapChannel(-1);
+        else ctx.scheduleHudHide();
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (!ctx.isLive) ctx.seekBy(-10);
+        else ctx.scheduleHudHide();
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (!ctx.isLive) ctx.seekBy(10);
+        else ctx.scheduleHudHide();
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === ' ') {
+        e.preventDefault();
+        ctx.scheduleHudHide();
+        return;
+      }
+      if (ctx.isChannel && /^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        setDigitBuffer((prev) => {
+          const next = (prev + e.key).slice(0, 4);
+          if (digitTimerRef.current) window.clearTimeout(digitTimerRef.current);
+          digitTimerRef.current = window.setTimeout(() => {
+            const match = tvActionsRef.current.channels.find(
+              (c) => String(c.number) === next
+            );
+            if (match) {
+              tvActionsRef.current.showZapBannerForChannel(match);
+              tvActionsRef.current.onSelectChannel(match);
+            }
+            setDigitBuffer('');
+          }, 950);
+          return next;
+        });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [playerMode]);
+
+  useEffect(() => {
+    if (!isTvMode || playerMode !== 'fullscreen') return;
+    if (!errorMsg && activePopover === 'none') return;
+    const timer = window.setTimeout(() => {
+      const modals = document.querySelectorAll<HTMLElement>('[data-tv-modal="true"]');
+      const activeModal = modals[modals.length - 1];
+      if (!activeModal) return;
+      const preferred =
+        activeModal.querySelector<HTMLElement>('[data-tv-autofocus="true"]') ||
+        activeModal.querySelector<HTMLElement>('button:not([disabled])');
+      preferred?.focus();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [isTvMode, playerMode, activePopover, errorMsg]);
+
+  const videoFitClass =
+    aspectMode === 'cover'
+      ? 'object-cover'
+      : aspectMode === 'fill'
+      ? 'object-fill'
+      : 'object-contain';
 
   const isAudioOnly = playerMode === 'audio';
 
@@ -1102,6 +1369,33 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                   <span className="px-4 py-2 rounded-xl bg-black/75 text-white font-mono text-sm font-semibold tabular-nums">
                     {seekFeedback}
                   </span>
+                </div>
+              )}
+
+              {/* TV Numeric Channel Buffer OSD */}
+              {digitBuffer && (
+                <div className="pointer-events-none absolute top-[4vh] right-[4vw] z-20 rounded-2xl bg-black/85 border border-white/15 px-5 py-3 text-right shadow-2xl">
+                  <p className="text-[11px] uppercase tracking-wider text-slate-400">Sintonizar canal</p>
+                  <p className="font-mono text-2xl font-bold text-[var(--m3-accent)] tabular-nums">
+                    {digitBuffer}
+                  </p>
+                </div>
+              )}
+
+              {/* Brief Channel Zap Banner OSD */}
+              {zapBanner && !showHud && activePopover === 'none' && !errorMsg && (
+                <div className="pointer-events-none absolute bottom-[5vh] left-[4vw] z-20 max-w-md rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 px-4 py-3 text-white shadow-2xl flex items-center gap-3">
+                  {zapBanner.number !== undefined && (
+                    <span className="font-mono text-xl font-bold text-[var(--m3-accent)] tabular-nums shrink-0">
+                      {String(zapBanner.number).padStart(2, '0')}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-semibold truncate">{zapBanner.title}</p>
+                    {zapBanner.subtitle && (
+                      <p className="text-xs text-slate-300 truncate">{zapBanner.subtitle}</p>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1158,6 +1452,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Stream Error & Recovery Overlay */}
               {errorMsg && (
                 <div
+                  data-tv-modal="true"
                   onClick={(e) => e.stopPropagation()}
                   className="absolute inset-0 z-30 flex items-center justify-center bg-black/85 backdrop-blur-sm p-6"
                 >
@@ -1183,6 +1478,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         <>
                           <button
                             type="button"
+                            data-tv-autofocus="true"
                             onClick={() => onSwitchProfile('webtv-h264-aac-matroska')}
                             className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 transition-opacity whitespace-nowrap"
                           >
@@ -1199,6 +1495,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       ) : (
                         <button
                           type="button"
+                          data-tv-autofocus="true"
                           onClick={handleRetryCompatible}
                           className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] hover:opacity-90 transition-opacity flex items-center gap-1.5 whitespace-nowrap"
                         >
@@ -1230,7 +1527,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Auto-Hiding Top Bar Scrim */}
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 top-0 z-20 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
+                className={`absolute inset-x-0 top-0 z-20 pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent transition-opacity duration-200 ${
+                  isTvMode
+                    ? 'px-[4vw] pt-[3vh]'
+                    : 'px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))]'
+                } ${
                   showHud || activePopover !== 'none'
                     ? 'opacity-100'
                     : 'opacity-0 pointer-events-none'
@@ -1341,7 +1642,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Auto-Hiding Bottom Bar Scrim */}
               <div
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute inset-x-0 bottom-0 z-20 px-4 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
+                className={`absolute inset-x-0 bottom-0 z-20 pt-5 bg-gradient-to-t from-black/90 via-black/55 to-transparent transition-opacity duration-200 ${
+                  isTvMode
+                    ? 'px-[4vw] pb-[3vh]'
+                    : 'px-4 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+                } ${
                   showHud || activePopover !== 'none'
                     ? 'opacity-100'
                     : 'opacity-0 pointer-events-none'
@@ -1453,7 +1758,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1 sm:gap-1.5">
                     <button
+                      ref={playBtnRef}
                       type="button"
+                      data-tv-autofocus="true"
                       onClick={togglePlay}
                       aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
                       className="min-w-[44px] min-h-[44px] rounded-xl bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
@@ -1674,6 +1981,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
               {/* Popover Panels inside Fullscreen Player */}
               {activePopover !== 'none' && (
                 <div
+                  data-tv-modal="true"
                   onClick={(e) => e.stopPropagation()}
                   className={`absolute bottom-24 right-3 sm:right-5 z-30 max-h-96 overflow-y-auto rounded-2xl bg-[#171A21]/95 backdrop-blur-xl border border-white/15 p-3 text-slate-100 shadow-2xl ${
                     activePopover === 'channels' ? 'w-80 sm:w-96' : 'w-72'

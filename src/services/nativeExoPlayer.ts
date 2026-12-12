@@ -46,6 +46,28 @@ export interface ExoSystemActionEvent {
   action: 'play' | 'pause' | 'stop' | 'backToAudio';
 }
 
+export interface ExoRemoteKeyEvent {
+  action:
+    | 'channelUp'
+    | 'channelDown'
+    | 'playPause'
+    | 'play'
+    | 'pause'
+    | 'stop'
+    | 'fastForward'
+    | 'rewind'
+    | 'guide'
+    | 'info'
+    | 'menu'
+    | 'back';
+}
+
+export interface DeviceCapabilities {
+  isTv: boolean;
+  hasTouchscreen: boolean;
+  isLeanback: boolean;
+}
+
 interface ListenerHandle {
   remove: () => Promise<void> | void;
 }
@@ -88,6 +110,8 @@ interface TeloExoPlayerNativePlugin {
   setOrientation(options: { mode: 'landscape' | 'portrait' | 'unspecified' }): Promise<void>;
   setScreenBrightness(options: { brightness: number }): Promise<void>;
   openExternalVideo(options: { url: string; title?: string }): Promise<void>;
+  getDeviceCapabilities(): Promise<DeviceCapabilities>;
+  setUiOverlayOpen(options: { open: boolean }): Promise<void>;
   stop(): Promise<void>;
   addListener(
     eventName: string,
@@ -250,6 +274,28 @@ export const nativeExoPlayer = {
     await plugin.openExternalVideo({ url, title });
   },
 
+  async getDeviceCapabilities(): Promise<DeviceCapabilities> {
+    const plugin = getNativePlugin();
+    if (!plugin) {
+      return { isTv: false, hasTouchscreen: true, isLeanback: false };
+    }
+    try {
+      return await plugin.getDeviceCapabilities();
+    } catch {
+      return { isTv: false, hasTouchscreen: true, isLeanback: false };
+    }
+  },
+
+  async setUiOverlayOpen(open: boolean): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    try {
+      await plugin.setUiOverlayOpen({ open });
+    } catch {
+      // Ignore if running older native plugin
+    }
+  },
+
   async stop(): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;
@@ -265,7 +311,8 @@ export const nativeExoPlayer = {
       | 'stats'
       | 'playerError'
       | 'pipChanged'
-      | 'systemAction',
+      | 'systemAction'
+      | 'remoteKey',
     cb: (data: T) => void
   ): Promise<ListenerHandle | null> {
     const plugin = getNativePlugin();

@@ -109,3 +109,25 @@ h3,
     scroll-behavior: auto !important;
   }
 }
+
+/* Android TV 10-foot high-contrast focus rings & overscan safe spacing */
+.tv-mode button:focus,
+.tv-mode button:focus-visible,
+.tv-mode a:focus,
+.tv-mode a:focus-visible,
+.tv-mode [role="button"]:focus,
+.tv-mode [role="button"]:focus-visible,
+.tv-mode input:focus,
+.tv-mode select:focus,
+.tv-mode [tabindex="0"]:focus {
+  outline: 3px solid var(--m3-accent) !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 6px var(--m3-accent-soft), 0 12px 24px -8px rgba(0, 0, 0, 0.45) !important;
+  position: relative;
+  z-index: 15;
+}
+
+.tv-mode .tv-safe-shell {
+  padding: 2.5vh 3vw;
+}
+

@@ -7,9 +7,11 @@ import {
   Server,
   Sun,
   Trash2,
+  Tv,
   Wifi,
   X,
 } from 'lucide-react';
+import type { TvModePreference } from '../hooks/useTvNavigation';
 import {
   fetchServerInfo,
   isHttpsBrowserBlockedTarget,
@@ -28,8 +30,11 @@ interface ServerSettingsModalProps {
   activeProfileId: string | null;
   theme: ThemeMode;
   accent: AccentPalette;
+  tvPreference: TvModePreference;
+  nativeIsTv: boolean;
   onChangeTheme: (t: ThemeMode) => void;
   onChangeAccent: (a: AccentPalette) => void;
+  onChangeTvPreference: (pref: TvModePreference) => void;
   onSaveProfile: (profile: TvhServerProfile) => void;
   onSelectProfile: (id: string) => void;
   onDeleteProfile: (id: string) => void;
@@ -50,8 +55,11 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   activeProfileId,
   theme,
   accent,
+  tvPreference,
+  nativeIsTv,
   onChangeTheme,
   onChangeAccent,
+  onChangeTvPreference,
   onSaveProfile,
   onSelectProfile,
   onDeleteProfile,
@@ -443,6 +451,43 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Android TV 10-foot UI Mode */}
+        <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Tv className="w-3.5 h-3.5 text-[var(--m3-accent)]" />
+              Interfaz Android TV (mando D-Pad)
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {nativeIsTv
+                ? 'Televisor detectado automáticamente · Barra lateral, foco visible y margen seguro'
+                : 'Activa la barra lateral, foco de alto contraste y control por flechas en pantallas grandes'}
+            </p>
+          </div>
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+            {(
+              [
+                { id: 'auto', label: 'Auto' },
+                { id: 'tv', label: 'Modo TV' },
+                { id: 'off', label: 'Estándar' },
+              ] as { id: TvModePreference; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeTvPreference(opt.id)}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                  tvPreference === opt.id
+                    ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                    : 'text-slate-500'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -457,6 +502,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
   return (
     <div
+      data-tv-modal="true"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
       onClick={onClose}
     >

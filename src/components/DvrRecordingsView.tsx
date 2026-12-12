@@ -11,6 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { ChannelLogo } from './ChannelLogo';
+import {
+  isExoPlayerAvailable,
+  nativeExoPlayer,
+  type ExoRemoteKeyEvent,
+} from '../services/nativeExoPlayer';
 import type {
   TvhAutoRec,
   TvhChannel,
@@ -38,6 +43,7 @@ interface DvrRecordingsViewProps {
     startSec: number;
     stopSec: number;
   }) => Promise<void>;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 type DvrTab = 'upcoming' | 'finished' | 'autorec' | 'failed';
@@ -86,6 +92,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
   onCancelEntry,
   onRemoveEntry,
   onCreateManual,
+  onModalOpenChange,
 }) => {
   const [tab, setTab] = useState<DvrTab>(() =>
     finished.length === 0 && upcoming.length > 0 ? 'upcoming' : 'finished'
@@ -105,6 +112,44 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
     }, 15000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    onModalOpenChange?.(showCreate);
+    return () => {
+      onModalOpenChange?.(false);
+    };
+  }, [showCreate, onModalOpenChange]);
+
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowCreate(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    let active = true;
+    let handle: { remove: () => Promise<void> | void } | null = null;
+    if (isExoPlayerAvailable()) {
+      nativeExoPlayer
+        .addListener<ExoRemoteKeyEvent>('remoteKey', (data) => {
+          if (active && data.action === 'back') {
+            setShowCreate(false);
+          }
+        })
+        .then((h) => {
+          handle = h;
+        });
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', onKeyDown);
+      if (handle) Promise.resolve(handle.remove()).catch(() => {});
+    };
+  }, [showCreate]);
 
   const channelMap = useMemo(() => {
     const map = new Map<string, TvhChannel>();
@@ -410,6 +455,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
 
       {showCreate && (
         <div
+          data-tv-modal="true"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowCreate(false)}
         >

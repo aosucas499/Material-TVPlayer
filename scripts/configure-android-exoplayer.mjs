@@ -27,9 +27,26 @@ if (fs.existsSync(resSrcDir)) {
   console.log(`Copied ${path.relative(root, resSrcDir)} -> ${path.relative(root, resDestDir)}`);
 }
 
-// 3. Patch AndroidManifest.xml (Permissions, FGS MediaPlayback Service, Cleartext LAN, PiP & configChanges)
+// 3. Patch AndroidManifest.xml (Permissions, Android TV Leanback, FGS MediaPlayback Service, Cleartext LAN, PiP & configChanges)
 const manifestPath = path.join(androidAppDir, 'src', 'main', 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
+
+const requiredFeatures = [
+  {
+    needle: 'android.hardware.touchscreen',
+    tag: '    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />',
+  },
+  {
+    needle: 'android.software.leanback',
+    tag: '    <uses-feature android:name="android.software.leanback" android:required="false" />',
+  },
+];
+
+for (const feat of requiredFeatures) {
+  if (!manifest.includes(feat.needle)) {
+    manifest = manifest.replace('<application', `${feat.tag}\n\n    <application`);
+  }
+}
 
 const requiredPermissions = [
   'android.permission.FOREGROUND_SERVICE',
@@ -51,6 +68,17 @@ if (!manifest.includes('android:usesCleartextTraffic="true"')) {
   manifest = manifest.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
 }
 
+if (!manifest.includes('android:banner=')) {
+  manifest = manifest.replace(
+    '<application',
+    '<application\n        android:banner="@drawable/tv_banner"'
+  );
+  manifest = manifest.replace(
+    /<activity\b/,
+    '<activity\n            android:banner="@drawable/tv_banner"'
+  );
+}
+
 if (!manifest.includes('android:supportsPictureInPicture')) {
   manifest = manifest.replace(
     /<activity\b/,
@@ -65,9 +93,20 @@ if (!manifest.includes('android:launchMode=')) {
   );
 }
 
+if (!manifest.includes('android.intent.category.LEANBACK_LAUNCHER')) {
+  manifest = manifest.replace(
+    '</activity>',
+    `            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>`
+  );
+}
+
 manifest = manifest.replace(/android:configChanges="([^"]*)"/, (_m, existing) => {
   const parts = existing.split('|').map((s) => s.trim()).filter(Boolean);
-  for (const needed of ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation']) {
+  for (const needed of ['screenSize', 'smallestScreenSize', 'screenLayout', 'orientation', 'uiMode']) {
     if (!parts.includes(needed)) parts.push(needed);
   }
   return `android:configChanges="${parts.join('|')}"`;
@@ -85,7 +124,7 @@ if (!manifest.includes('TeloAudioForegroundService')) {
 }
 
 fs.writeFileSync(manifestPath, manifest, 'utf8');
-console.log('Patched AndroidManifest.xml with PiP, cleartext LAN, and MediaPlayback foreground service');
+console.log('Patched AndroidManifest.xml with Android TV Leanback, PiP, cleartext LAN, and MediaPlayback foreground service');
 
 // 4. Patch android/app/build.gradle with Media3 1.8.0 + NextLib FFmpeg + OkHttp Digest
 const appGradlePath = path.join(androidAppDir, 'build.gradle');

@@ -2,9 +2,12 @@ package com.telotv.client;
 
 import android.app.Activity;
 import android.app.PictureInPictureParams;
+import android.app.UiModeManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.net.Uri;
@@ -14,6 +17,7 @@ import android.os.Looper;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.util.Rational;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -130,6 +134,7 @@ public class TeloExoPlayerPlugin extends Plugin {
     private boolean allowBackgroundAudio = false;
     private boolean foregroundServiceRunning = false;
     private boolean fullscreenActive = false;
+    private boolean uiOverlayOpen = false;
     private String requestedOrientation = "landscape";
     private float desiredBrightness = -1f;
     private int videoWidth = 16;
@@ -251,6 +256,9 @@ public class TeloExoPlayerPlugin extends Plugin {
         if (backdropContainer == null) {
             backdropContainer = new FrameLayout(getContext());
             backdropContainer.setBackgroundColor(backdropColor);
+            backdropContainer.setFocusable(false);
+            backdropContainer.setFocusableInTouchMode(false);
+            backdropContainer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             backdropContainer.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -262,6 +270,8 @@ public class TeloExoPlayerPlugin extends Plugin {
             LayoutInflater inflater = LayoutInflater.from(getContext());
             playerView = (PlayerView) inflater.inflate(R.layout.layout_exo_player, backdropContainer, false);
             playerView.setKeepScreenOn(true);
+            playerView.setFocusable(false);
+            playerView.setFocusableInTouchMode(false);
             backdropContainer.addView(playerView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -271,6 +281,11 @@ public class TeloExoPlayerPlugin extends Plugin {
         backdropContainer.setBackgroundColor(audioOnlyMode ? backdropColor : Color.BLACK);
         backdropContainer.setVisibility(audioOnlyMode ? View.GONE : View.VISIBLE);
         syncWebViewBackground(webView, audioOnlyMode ? backdropColor : Color.TRANSPARENT);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        if (!webView.hasFocus()) {
+            webView.requestFocus();
+        }
     }
 
     private DefaultRenderersFactory buildRenderersFactory(boolean preferExtension) {
@@ -509,6 +524,75 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
     }
 
+    public boolean isTvDevice() {
+        Activity activity = getActivity();
+        Context ctx = activity != null ? activity : getContext();
+        if (ctx == null) return false;
+        UiModeManager uiModeManager = (UiModeManager) ctx.getSystemService(Context.UI_MODE_SERVICE);
+        if (uiModeManager != null && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) {
+            return true;
+        }
+        PackageManager pm = ctx.getPackageManager();
+        if (pm == null) return false;
+        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+            || !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    public boolean handleHardwareRemoteKey(int keyCode) {
+        String action = null;
+        if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP) {
+            action = "channelUp";
+        } else if (keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            action = "channelDown";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && exoPlayer != null) {
+            action = "playPause";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY && exoPlayer != null) {
+            action = "play";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE && exoPlayer != null) {
+            action = "pause";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_STOP && exoPlayer != null) {
+            action = "stop";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && exoPlayer != null) {
+            action = "fastForward";
+        } else if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND && exoPlayer != null) {
+            action = "rewind";
+        } else if (keyCode == KeyEvent.KEYCODE_GUIDE) {
+            action = "guide";
+        } else if (keyCode == KeyEvent.KEYCODE_INFO) {
+            action = "info";
+        } else if (keyCode == KeyEvent.KEYCODE_MENU && fullscreenActive) {
+            action = "menu";
+        }
+
+        if (action == null) {
+            return false;
+        }
+        JSObject payload = new JSObject();
+        payload.put("action", action);
+        notifyListeners("remoteKey", payload);
+        return true;
+    }
+
+    public boolean handleBackPressWithTvAwareness() {
+        if (uiOverlayOpen) {
+            JSObject payload = new JSObject();
+            payload.put("action", "back");
+            notifyListeners("remoteKey", payload);
+            return true;
+        }
+        if (exoPlayer != null && !audioOnlyMode && !isInPipMode) {
+            if (isTvDevice()) {
+                releaseInternal();
+                JSObject payload = new JSObject();
+                payload.put("action", "stop");
+                notifyListeners("systemAction", payload);
+                return true;
+            }
+            return handleFullscreenBackPress();
+        }
+        return false;
+    }
+
     public boolean handleFullscreenBackPress() {
         if (exoPlayer != null && !audioOnlyMode && !isInPipMode) {
             audioOnlyMode = true;
@@ -637,7 +721,9 @@ public class TeloExoPlayerPlugin extends Plugin {
             }
         }
 
-        if (immersive) {
+        if (isTvDevice()) {
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else if (immersive) {
             if ("portrait".equals(requestedOrientation)) {
                 activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
             } else if ("unspecified".equals(requestedOrientation)) {
@@ -1306,6 +1392,27 @@ public class TeloExoPlayerPlugin extends Plugin {
         } catch (Exception e) {
             call.reject(e.getMessage() != null ? e.getMessage() : "No hay reproductor externo disponible.");
         }
+    }
+
+    @PluginMethod
+    public void getDeviceCapabilities(PluginCall call) {
+        Activity activity = getActivity();
+        Context ctx = activity != null ? activity : getContext();
+        PackageManager pm = ctx != null ? ctx.getPackageManager() : null;
+        boolean hasTouch = pm == null || pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+        boolean hasLeanback = pm != null && pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        JSObject res = new JSObject();
+        res.put("isTv", isTvDevice());
+        res.put("hasTouchscreen", hasTouch);
+        res.put("isLeanback", hasLeanback);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setUiOverlayOpen(PluginCall call) {
+        boolean open = Boolean.TRUE.equals(call.getBoolean("open", false));
+        getActivity().runOnUiThread(() -> uiOverlayOpen = open);
+        call.resolve();
     }
 
     @PluginMethod

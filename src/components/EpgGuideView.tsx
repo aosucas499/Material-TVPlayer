@@ -11,6 +11,11 @@ import {
   X,
 } from 'lucide-react';
 import { ChannelLogo } from './ChannelLogo';
+import {
+  isExoPlayerAvailable,
+  nativeExoPlayer,
+  type ExoRemoteKeyEvent,
+} from '../services/nativeExoPlayer';
 import type { TvhChannel, TvhEpgEvent, TvhServerProfile } from '../types/tvh';
 
 type EpgViewMode = 'now_next' | 'timeline';
@@ -23,6 +28,7 @@ interface EpgGuideViewProps {
   onRefreshEpg?: () => Promise<void> | void;
   onPlayChannel: (channel: TvhChannel) => void;
   onRecordEvent: (eventId: number) => Promise<void>;
+  onModalOpenChange?: (open: boolean) => void;
 }
 
 const PIXELS_PER_HOUR = 240;
@@ -47,6 +53,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   onRefreshEpg,
   onPlayChannel,
   onRecordEvent,
+  onModalOpenChange,
 }) => {
   const [viewMode, setViewMode] = useState<EpgViewMode>('now_next');
   const [search, setSearch] = useState('');
@@ -65,6 +72,44 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
     }, 30000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    onModalOpenChange?.(Boolean(selectedEvent));
+    return () => {
+      onModalOpenChange?.(false);
+    };
+  }, [selectedEvent, onModalOpenChange]);
+
+  useEffect(() => {
+    if (!selectedEvent) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSelectedEvent(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    let active = true;
+    let handle: { remove: () => Promise<void> | void } | null = null;
+    if (isExoPlayerAvailable()) {
+      nativeExoPlayer
+        .addListener<ExoRemoteKeyEvent>('remoteKey', (data) => {
+          if (active && data.action === 'back') {
+            setSelectedEvent(null);
+          }
+        })
+        .then((h) => {
+          handle = h;
+        });
+    }
+
+    return () => {
+      active = false;
+      window.removeEventListener('keydown', onKeyDown);
+      if (handle) Promise.resolve(handle.remove()).catch(() => {});
+    };
+  }, [selectedEvent]);
 
   const dayBounds = useMemo(() => {
     const start = new Date();
@@ -671,6 +716,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
       {/* Program Details Bottom Sheet / Modal */}
       {selectedEvent && (
         <div
+          data-tv-modal="true"
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setSelectedEvent(null)}
         >
@@ -726,6 +772,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
               {channelMap.get(selectedEvent.channelUuid) && (
                 <button
                   type="button"
+                  data-tv-autofocus="true"
                   onClick={() => {
                     const ch = channelMap.get(selectedEvent.channelUuid);
                     if (ch) onPlayChannel(ch);

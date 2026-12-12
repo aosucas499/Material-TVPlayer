@@ -17,7 +17,12 @@ import { ServerSettingsModal } from './components/ServerSettingsModal';
 import { ServerStatusView } from './components/ServerStatusView';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { usePWAInstall } from './hooks/usePWAInstall';
-import { isExoPlayerAvailable, nativeExoPlayer } from './services/nativeExoPlayer';
+import { useTvDpadNavigation, useTvEnvironment } from './hooks/useTvNavigation';
+import {
+  isExoPlayerAvailable,
+  nativeExoPlayer,
+  type ExoRemoteKeyEvent,
+} from './services/nativeExoPlayer';
 import { fetchM3uFromUrl, parseM3uPlaylist } from './services/m3uParser';
 import {
   buildChannelIconUrl,
@@ -118,10 +123,74 @@ export default function App() {
   const [playerMode, setPlayerMode] = useState<PlayerMode>('fullscreen');
   const [allowBackgroundAudio, setAllowBackgroundAudio] = useState(true);
   const [showConnectModal, setShowConnectModal] = useState(false);
+  const [epgModalOpen, setEpgModalOpen] = useState(false);
+  const [dvrModalOpen, setDvrModalOpen] = useState(false);
+  const [playerUiOpen, setPlayerUiOpen] = useState(false);
+
+  const { isTvMode, nativeIsTv, tvPreference, setTvPreference } = useTvEnvironment();
 
   const isNativeExoFullscreen = Boolean(
     playback && playerMode === 'fullscreen' && isExoPlayerAvailable()
   );
+
+  useTvDpadNavigation({
+    enabled: isTvMode,
+    suspendArrows: Boolean(playback && playerMode === 'fullscreen' && !playerUiOpen),
+  });
+
+  useEffect(() => {
+    if (!isExoPlayerAvailable()) return;
+    const overlayOpen = Boolean(
+      showConnectModal ||
+        epgModalOpen ||
+        dvrModalOpen ||
+        (playback && playerMode === 'fullscreen' && playerUiOpen)
+    );
+    nativeExoPlayer.setUiOverlayOpen(overlayOpen).catch(() => {});
+  }, [showConnectModal, epgModalOpen, dvrModalOpen, playback, playerMode, playerUiOpen]);
+
+  useEffect(() => {
+    if (!isExoPlayerAvailable()) return;
+    let active = true;
+    let handle: { remove: () => Promise<void> | void } | null = null;
+
+    nativeExoPlayer
+      .addListener<ExoRemoteKeyEvent>('remoteKey', (data) => {
+        if (!active) return;
+        if (data.action === 'guide') {
+          if (playback && playerMode === 'fullscreen') {
+            nativeExoPlayer.setFullscreen(false).catch(() => {});
+            nativeExoPlayer.stop().catch(() => {});
+            setPlayback(null);
+            setPlayerMode('fullscreen');
+          }
+          setShowConnectModal(false);
+          setActiveTab('epg');
+        } else if (data.action === 'back' && showConnectModal) {
+          setShowConnectModal(false);
+        }
+      })
+      .then((h) => {
+        handle = h;
+      });
+
+    return () => {
+      active = false;
+      if (handle) Promise.resolve(handle.remove()).catch(() => {});
+    };
+  }, [playback, playerMode, showConnectModal]);
+
+  useEffect(() => {
+    if (!showConnectModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setShowConnectModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showConnectModal]);
 
   // Apply Material You theme & accent to <html>
   useEffect(() => {
@@ -478,74 +547,135 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen text-slate-900 dark:text-slate-100 flex flex-col ${
+      className={`min-h-screen text-slate-900 dark:text-slate-100 ${
+        isTvMode && !isNativeExoFullscreen ? 'tv-safe-shell flex gap-6' : 'flex flex-col'
+      } ${
         isNativeExoFullscreen ? 'bg-transparent' : 'bg-slate-50 dark:bg-[#0F1115]'
       }`}
     >
-      {/* Three-Zone Top Bar */}
-      <header
-        className={`sticky top-0 z-30 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8 ${
-          isNativeExoFullscreen
-            ? 'bg-transparent border-transparent opacity-0 pointer-events-none'
-            : 'bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl'
-        }`}
-      >
-        <a
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            handleTabChange('channels');
-          }}
-          className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+      {/* Android TV 10-foot Left Sidebar Rail */}
+      {isTvMode && (
+        <aside
+          aria-label="Navegación principal"
+          className={`w-60 shrink-0 rounded-3xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#14171E]/95 p-4 flex flex-col justify-between gap-4 sticky top-[2.5vh] h-[calc(100vh-5vh)] ${
+            isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : ''
+          }`}
         >
-          TeloTV
-        </a>
+          <div className="space-y-4">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                handleTabChange('channels');
+              }}
+              className="block px-3 py-1 font-display text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap"
+            >
+              TeloTV
+            </a>
+            <nav className="flex flex-col gap-1.5">
+              {navItems.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-tv-autofocus={isActive ? 'true' : undefined}
+                    onClick={() => handleTabChange(item.id)}
+                    className={`min-h-[48px] px-4 rounded-2xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                      isActive
+                        ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleTabChange(item.id)}
-              className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
-                activeTab === item.id
-                  ? 'text-slate-900 dark:text-white border-[var(--m3-accent)] font-semibold'
-                  : 'border-transparent hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+          <button
+            type="button"
+            onClick={() => setShowConnectModal(true)}
+            className="min-h-[48px] px-4 rounded-2xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/15 text-slate-900 dark:text-white text-sm font-semibold flex items-center gap-3 whitespace-nowrap"
+          >
+            <Server className="w-4 h-4 shrink-0 text-[var(--m3-accent)]" />
+            <span className="truncate">{activeProfile ? activeProfile.name : 'Conectar'}</span>
+          </button>
+        </aside>
+      )}
 
-        <div className="flex items-center gap-2 shrink-0">
-          {isInstallable && !isInstalled ? (
-            <button
-              type="button"
-              onClick={install}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Instalar App
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowConnectModal(true)}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Server className="w-3.5 h-3.5" />
-              {activeProfile ? activeProfile.name : 'Conectar'}
-            </button>
-          )}
-        </div>
-      </header>
+      {/* Three-Zone Top Bar (Desktop / Mobile) */}
+      {!isTvMode && (
+        <header
+          className={`sticky top-0 z-30 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8 ${
+            isNativeExoFullscreen
+              ? 'bg-transparent border-transparent opacity-0 pointer-events-none'
+              : 'bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl'
+          }`}
+        >
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              handleTabChange('channels');
+            }}
+            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+          >
+            TeloTV
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleTabChange(item.id)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                  activeTab === item.id
+                    ? 'text-slate-900 dark:text-white border-[var(--m3-accent)] font-semibold'
+                    : 'border-transparent hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {isInstallable && !isInstalled ? (
+              <button
+                type="button"
+                onClick={install}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Instalar App
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowConnectModal(true)}
+                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Server className="w-3.5 h-3.5" />
+                {activeProfile ? activeProfile.name : 'Conectar'}
+              </button>
+            )}
+          </div>
+        </header>
+      )}
 
       {/* Main Content */}
       <main
-        className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 md:pb-8 space-y-6 ${
-          playback && playerMode === 'audio' ? 'pb-36' : 'pb-24'
-        }`}
+        className={
+          isTvMode
+            ? 'flex-1 min-w-0 py-1 space-y-6'
+            : `flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 md:pb-8 space-y-6 ${
+                playback && playerMode === 'audio' ? 'pb-36' : 'pb-24'
+              }`
+        }
       >
         {connectionError && (
           <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-rose-600 dark:text-rose-300">
@@ -569,6 +699,8 @@ export default function App() {
             allowBackgroundAudio={allowBackgroundAudio}
             channels={channels}
             nowPlayingMap={nowPlayingMap}
+            isTvMode={isTvMode}
+            onHudVisibilityChange={setPlayerUiOpen}
             onSetMode={setPlayerMode}
             onToggleBackgroundAudio={() => setAllowBackgroundAudio((b) => !b)}
             onClose={() => {
@@ -607,6 +739,7 @@ export default function App() {
             isLoading={isLoadingData || isRefreshingEpg}
             onRefreshEpg={activeProfile?.mode !== 'm3u' ? refreshEpg : undefined}
             onPlayChannel={handlePlayChannel}
+            onModalOpenChange={setEpgModalOpen}
             onRecordEvent={async (eventId) => {
               if (!activeProfile) throw new Error('Conecta un servidor TVHeadend primero.');
               await scheduleRecordingByEvent(activeProfile, eventId);
@@ -627,6 +760,7 @@ export default function App() {
             onRefresh={refreshDvr}
             onPlayRecording={handlePlayRecording}
             onPlayExternal={handlePlayRecordingExternal}
+            onModalOpenChange={setDvrModalOpen}
             onStopEntry={async (uuid) => {
               if (!activeProfile) return;
               await stopDvrEntry(activeProfile, uuid);
@@ -666,8 +800,11 @@ export default function App() {
             activeProfileId={activeProfileId}
             theme={theme}
             accent={accent}
+            tvPreference={tvPreference}
+            nativeIsTv={nativeIsTv}
             onChangeTheme={setTheme}
             onChangeAccent={setAccent}
+            onChangeTvPreference={setTvPreference}
             onSaveProfile={handleSaveProfile}
             onSelectProfile={handleSelectProfile}
             onDeleteProfile={handleDeleteProfile}
@@ -677,28 +814,30 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#13161D]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 grid grid-cols-5 items-center">
-        {navItems.map((item) => {
-          const isActive = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleTabChange(item.id)}
-              className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
-                isActive
-                  ? 'text-[var(--m3-accent)] font-semibold'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {item.icon}
-              <span className="text-[10px] tracking-tight truncate max-w-full px-1">
-                {item.label}
-              </span>
-            </button>
-          );
-        })}
-      </nav>
+      {!isTvMode && (
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#13161D]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 grid grid-cols-5 items-center">
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleTabChange(item.id)}
+                className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
+                  isActive
+                    ? 'text-[var(--m3-accent)] font-semibold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {item.icon}
+                <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Offline Indicator */}
       {!isOnline && (
@@ -715,8 +854,11 @@ export default function App() {
           activeProfileId={activeProfileId}
           theme={theme}
           accent={accent}
+          tvPreference={tvPreference}
+          nativeIsTv={nativeIsTv}
           onChangeTheme={setTheme}
           onChangeAccent={setAccent}
+          onChangeTvPreference={setTvPreference}
           onSaveProfile={handleSaveProfile}
           onSelectProfile={handleSelectProfile}
           onDeleteProfile={handleDeleteProfile}
