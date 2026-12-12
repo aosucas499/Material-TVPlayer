@@ -2,11 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
-const androidAppDir = path.join(root, 'android', 'app');
+const androidDir = path.join(root, 'android');
+const androidAppDir = path.join(androidDir, 'app');
 const javaSrcDir = path.join(root, 'android-native', 'java', 'com', 'telotv', 'client');
 const javaDestDir = path.join(androidAppDir, 'src', 'main', 'java', 'com', 'telotv', 'client');
 const resSrcDir = path.join(root, 'android-native', 'res');
 const resDestDir = path.join(androidAppDir, 'src', 'main', 'res');
+
+if (!fs.existsSync(androidDir)) {
+  console.log('El directorio android aún no existe. Se configurará tras inicializar con Capacitor.');
+  process.exit(0);
+}
 
 fs.mkdirSync(javaDestDir, { recursive: true });
 fs.mkdirSync(resDestDir, { recursive: true });

@@ -51,7 +51,13 @@ jobs:
       - name: Inicializar Capacitor Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
-          ./node_modules/.bin/cap add android
+          if [ -d "android" ] && [ ! -f "android/gradlew" ]; then
+            echo "Detectado directorio android incompleto. Limpiando para inicialización limpia de Capacitor..."
+            rm -rf android
+          fi
+          if [ ! -d "android" ]; then
+            ./node_modules/.bin/cap add android
+          fi
           ./node_modules/.bin/cap sync android
           node scripts/configure-android-exoplayer.mjs
 
