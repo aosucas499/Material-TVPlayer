@@ -129,6 +129,48 @@ export default function App() {
 
   const { isTvMode, nativeIsTv, tvPreference, setTvPreference } = useTvEnvironment();
 
+  const [bufferMs, setBufferMsState] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('telotv_buffer_ms_v1');
+      if (saved) {
+        const n = Number(saved);
+        if (n >= 100) return n;
+      }
+    } catch {}
+    return 500;
+  });
+
+  const [hardwareAcceleration, setHwAccelState] = useState<'automatic' | 'enabled' | 'disabled'>(() => {
+    try {
+      const saved = localStorage.getItem('telotv_hw_accel_v1');
+      if (saved === 'automatic' || saved === 'enabled' || saved === 'disabled') return saved;
+    } catch {}
+    return 'automatic';
+  });
+
+  const [playerEngine, setPlayerEngineState] = useState<'exoplayer' | 'web'>(() => {
+    try {
+      const saved = localStorage.getItem('telotv_player_engine_v1');
+      if (saved === 'exoplayer' || saved === 'web') return saved;
+    } catch {}
+    return 'exoplayer';
+  });
+
+  const setBufferMs = (ms: number) => {
+    setBufferMsState(ms);
+    try { localStorage.setItem('telotv_buffer_ms_v1', String(ms)); } catch {}
+  };
+
+  const setHardwareAcceleration = (val: 'automatic' | 'enabled' | 'disabled') => {
+    setHwAccelState(val);
+    try { localStorage.setItem('telotv_hw_accel_v1', val); } catch {}
+  };
+
+  const setPlayerEngine = (engine: 'exoplayer' | 'web') => {
+    setPlayerEngineState(engine);
+    try { localStorage.setItem('telotv_player_engine_v1', engine); } catch {}
+  };
+
   const isNativeExoFullscreen = Boolean(
     playback && playerMode === 'fullscreen' && isExoPlayerAvailable()
   );
@@ -700,6 +742,9 @@ export default function App() {
             channels={channels}
             nowPlayingMap={nowPlayingMap}
             isTvMode={isTvMode}
+            bufferMs={bufferMs}
+            hardwareAcceleration={hardwareAcceleration}
+            playerEngine={playerEngine}
             onHudVisibilityChange={setPlayerUiOpen}
             onSetMode={setPlayerMode}
             onToggleBackgroundAudio={() => setAllowBackgroundAudio((b) => !b)}
@@ -802,9 +847,15 @@ export default function App() {
             accent={accent}
             tvPreference={tvPreference}
             nativeIsTv={nativeIsTv}
+            bufferMs={bufferMs}
+            hardwareAcceleration={hardwareAcceleration}
+            playerEngine={playerEngine}
             onChangeTheme={setTheme}
             onChangeAccent={setAccent}
             onChangeTvPreference={setTvPreference}
+            onChangeBufferMs={setBufferMs}
+            onChangeHardwareAcceleration={setHardwareAcceleration}
+            onChangePlayerEngine={setPlayerEngine}
             onSaveProfile={handleSaveProfile}
             onSelectProfile={handleSelectProfile}
             onDeleteProfile={handleDeleteProfile}
@@ -856,9 +907,15 @@ export default function App() {
           accent={accent}
           tvPreference={tvPreference}
           nativeIsTv={nativeIsTv}
+          bufferMs={bufferMs}
+          hardwareAcceleration={hardwareAcceleration}
+          playerEngine={playerEngine}
           onChangeTheme={setTheme}
           onChangeAccent={setAccent}
           onChangeTvPreference={setTvPreference}
+          onChangeBufferMs={setBufferMs}
+          onChangeHardwareAcceleration={setHardwareAcceleration}
+          onChangePlayerEngine={setPlayerEngine}
           onSaveProfile={handleSaveProfile}
           onSelectProfile={handleSelectProfile}
           onDeleteProfile={handleDeleteProfile}

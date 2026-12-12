@@ -135,6 +135,8 @@ public class TeloExoPlayerPlugin extends Plugin {
     private boolean foregroundServiceRunning = false;
     private boolean fullscreenActive = false;
     private boolean uiOverlayOpen = false;
+    private int currentBufferMs = 500;
+    private String currentHwAccel = "automatic";
     private String requestedOrientation = "landscape";
     private float desiredBrightness = -1f;
     private int videoWidth = 16;
@@ -289,12 +291,21 @@ public class TeloExoPlayerPlugin extends Plugin {
     }
 
     private DefaultRenderersFactory buildRenderersFactory(boolean preferExtension) {
+        int extensionMode;
+        if ("disabled".equalsIgnoreCase(currentHwAccel)) {
+            extensionMode = DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER;
+        } else if ("enabled".equalsIgnoreCase(currentHwAccel)) {
+            extensionMode = preferExtension
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF;
+        } else {
+            // automatic
+            extensionMode = preferExtension
+                ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON;
+        }
         return new NextRenderersFactory(getContext())
-            .setExtensionRendererMode(
-                preferExtension
-                    ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                    : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            )
+            .setExtensionRendererMode(extensionMode)
             .setEnableDecoderFallback(true);
     }
 
@@ -308,7 +319,7 @@ public class TeloExoPlayerPlugin extends Plugin {
         DefaultRenderersFactory renderersFactory = buildRenderersFactory(preferExtension);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(3000, 20000, 1000, 2000)
+            .setBufferDurationsMs(currentBufferMs, currentBufferMs * 8, currentBufferMs, Math.max(currentBufferMs, 1000))
             .build();
 
         OkHttpClient client = getHttpClient(username, password);
@@ -975,6 +986,11 @@ public class TeloExoPlayerPlugin extends Plugin {
         float volume = call.getFloat("volume", 0.9f);
         boolean isMuted = Boolean.TRUE.equals(call.getBoolean("isMuted", false));
         boolean forceCompatible = Boolean.TRUE.equals(call.getBoolean("forceCompatible", false));
+        int bufferMs = call.getInt("bufferMs", 500);
+        if (bufferMs < 100) bufferMs = 500;
+        currentBufferMs = bufferMs;
+        String hwAccel = call.getString("hardwareAcceleration", "automatic");
+        currentHwAccel = hwAccel != null ? hwAccel : "automatic";
 
         if (rawUrl == null || rawUrl.isEmpty()) {
             call.reject("Falta la URL del stream.");

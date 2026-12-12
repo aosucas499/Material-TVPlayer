@@ -61,6 +61,9 @@ interface ModernPlayerProps {
   channels: TvhChannel[];
   nowPlayingMap: Map<string, TvhEpgEvent>;
   isTvMode?: boolean;
+  bufferMs?: number;
+  hardwareAcceleration?: 'automatic' | 'enabled' | 'disabled';
+  playerEngine?: 'exoplayer' | 'web';
   onHudVisibilityChange?: (open: boolean) => void;
   onSetMode: (mode: PlayerMode) => void;
   onToggleBackgroundAudio: () => void;
@@ -100,6 +103,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   channels,
   nowPlayingMap,
   isTvMode = false,
+  bufferMs = 500,
+  hardwareAcceleration = 'automatic',
+  playerEngine = 'exoplayer',
   onHudVisibilityChange,
   onSetMode,
   onToggleBackgroundAudio,
@@ -107,7 +113,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   onSelectChannel,
   onSwitchProfile,
 }) => {
-  const useNativeExo = isExoPlayerAvailable();
+  const useNativeExo = isExoPlayerAvailable() && playerEngine !== 'web';
 
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -522,6 +528,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
             volume,
             isMuted,
             forceCompatible: retryState.forceCompatible,
+            bufferMs,
+            hardwareAcceleration,
           });
           syncNativeBounds();
         } catch (err) {
@@ -1256,21 +1264,25 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         else ctx.scheduleHudHide();
         return;
       }
-      if (e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
-        if (!ctx.isLive) ctx.seekBy(-10);
-        else ctx.scheduleHudHide();
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        if (!ctx.isLive) ctx.seekBy(10);
-        else ctx.scheduleHudHide();
+        if (ctx.isTvMode) {
+          setActivePopover('channels');
+          ctx.scheduleHudHide();
+        } else {
+          if (!ctx.isLive) ctx.seekBy(e.key === 'ArrowLeft' ? -10 : 10);
+          else ctx.scheduleHudHide();
+        }
         return;
       }
       if (e.key === 'Enter' || e.key === 'NumpadEnter' || e.key === ' ') {
         e.preventDefault();
-        ctx.scheduleHudHide();
+        if (ctx.isTvMode) {
+          if (!ctx.isLive) ctx.seekBy(10);
+          else ctx.scheduleHudHide();
+        } else {
+          ctx.scheduleHudHide();
+        }
         return;
       }
       if (ctx.isChannel && /^[0-9]$/.test(e.key)) {
@@ -1652,42 +1664,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                     : 'opacity-0 pointer-events-none'
                 }`}
               >
-                {/* Mobile Portrait Expandable Brightness Strip */}
-                {showMobileBrightness && (
-                  <div className="sm:hidden mb-3 px-3 py-2 rounded-xl bg-black/70 border border-white/10 flex items-center gap-2.5">
-                    <Sun className="w-4 h-4 text-amber-300 shrink-0" />
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1}
-                      step={0.05}
-                      value={brightness ?? 0.8}
-                      onChange={(e) => {
-                        setBrightness(Number(e.target.value));
-                        scheduleHudHide();
-                      }}
-                      aria-label="Brillo de pantalla"
-                      className="flex-1 accent-[var(--m3-accent)] h-1.5 cursor-pointer"
-                    />
-                    <span className="font-mono text-[11px] text-slate-200 tabular-nums w-9 text-right shrink-0">
-                      {brightness === null ? 'Auto' : `${Math.round(brightness * 100)}%`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setBrightness(null);
-                        scheduleHudHide();
-                      }}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold shrink-0 ${
-                        brightness === null
-                          ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
-                          : 'bg-white/10 text-slate-200'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                  </div>
-                )}
+
 
                 {/* Timeline / Progress */}
                 <div className="mb-2.5 flex items-center gap-3">
@@ -1811,94 +1788,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                         </button>
                       </>
                     )}
-
-                    <div className="hidden md:flex items-center gap-1.5 ml-1">
-                      <button
-                        type="button"
-                        onClick={() => setIsMuted((m) => !m)}
-                        aria-label={isMuted ? 'Activar sonido' : 'Silenciar'}
-                        className="min-w-[40px] min-h-[40px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
-                      >
-                        {isMuted || volume === 0 ? (
-                          <VolumeX className="w-4 h-4" />
-                        ) : (
-                          <Volume2 className="w-4 h-4" />
-                        )}
-                      </button>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => {
-                          setVolume(Number(e.target.value));
-                          setIsMuted(false);
-                        }}
-                        aria-label="Volumen"
-                        className="w-16 lg:w-20 accent-[var(--m3-accent)] h-1 cursor-pointer"
-                      />
-                    </div>
-
-                    {/* Landscape / Desktop Inline Brightness Control */}
-                    <div className="hidden sm:flex items-center gap-1.5 ml-1 pl-2 border-l border-white/15">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBrightness((prev) => (prev === null ? 0.9 : null));
-                          scheduleHudHide();
-                        }}
-                        title={
-                          brightness === null
-                            ? 'Brillo automático (pulsa para fijar)'
-                            : 'Restaurar brillo automático'
-                        }
-                        aria-label="Brillo automático o manual"
-                        className={`min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center transition-colors ${
-                          brightness !== null
-                            ? 'text-amber-300 bg-white/15'
-                            : 'text-slate-200 hover:bg-white/15'
-                        }`}
-                      >
-                        <Sun className="w-4 h-4" />
-                      </button>
-                      <input
-                        type="range"
-                        min={0.1}
-                        max={1}
-                        step={0.05}
-                        value={brightness ?? 0.8}
-                        onChange={(e) => {
-                          setBrightness(Number(e.target.value));
-                          scheduleHudHide();
-                        }}
-                        aria-label="Brillo de pantalla"
-                        className="w-16 lg:w-24 accent-[var(--m3-accent)] h-1 cursor-pointer"
-                      />
-                      <span className="font-mono text-[11px] text-slate-300 tabular-nums w-9 shrink-0">
-                        {brightness === null ? 'Auto' : `${Math.round(brightness * 100)}%`}
-                      </span>
-                    </div>
                   </div>
 
                   <div className="flex items-center gap-1 sm:gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMobileBrightness((s) => !s);
-                        scheduleHudHide();
-                      }}
-                      title="Ajustar brillo"
-                      aria-label="Ajustar brillo"
-                      className={`sm:hidden min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
-                        showMobileBrightness || brightness !== null
-                          ? 'bg-white/20 text-amber-300'
-                          : 'text-slate-200 hover:bg-white/15'
-                      }`}
-                    >
-                      <Sun className="w-4 h-4" />
-                    </button>
-
                     {channels.length > 0 && (
                       <button
                         type="button"
@@ -1933,21 +1825,23 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       <Subtitles className="w-4 h-4" />
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setActivePopover((p) => (p === 'sleep' ? 'none' : 'sleep'))
-                      }
-                      title="Temporizador de apagado"
-                      aria-label="Temporizador de apagado"
-                      className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
-                        activePopover === 'sleep' || sleepMinutes !== null
-                          ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
-                          : 'text-slate-200 hover:bg-white/15'
-                      }`}
-                    >
-                      <Moon className="w-4 h-4" />
-                    </button>
+                    {!isTvMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActivePopover((p) => (p === 'sleep' ? 'none' : 'sleep'))
+                        }
+                        title="Temporizador de apagado"
+                        aria-label="Temporizador de apagado"
+                        className={`min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors ${
+                          activePopover === 'sleep' || sleepMinutes !== null
+                            ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)]'
+                            : 'text-slate-200 hover:bg-white/15'
+                        }`}
+                      >
+                        <Moon className="w-4 h-4" />
+                      </button>
+                    )}
 
                     <button
                       type="button"

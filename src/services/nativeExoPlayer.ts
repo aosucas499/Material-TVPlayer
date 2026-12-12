@@ -144,6 +144,8 @@ export const nativeExoPlayer = {
     volume?: number;
     isMuted?: boolean;
     forceCompatible?: boolean;
+    bufferMs?: number;
+    hardwareAcceleration?: string;
   }): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;

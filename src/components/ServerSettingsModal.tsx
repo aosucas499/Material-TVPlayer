@@ -32,9 +32,15 @@ interface ServerSettingsModalProps {
   accent: AccentPalette;
   tvPreference: TvModePreference;
   nativeIsTv: boolean;
+  bufferMs: number;
+  hardwareAcceleration: 'automatic' | 'enabled' | 'disabled';
+  playerEngine: 'exoplayer' | 'web';
   onChangeTheme: (t: ThemeMode) => void;
   onChangeAccent: (a: AccentPalette) => void;
   onChangeTvPreference: (pref: TvModePreference) => void;
+  onChangeBufferMs: (ms: number) => void;
+  onChangeHardwareAcceleration: (val: 'automatic' | 'enabled' | 'disabled') => void;
+  onChangePlayerEngine: (engine: 'exoplayer' | 'web') => void;
   onSaveProfile: (profile: TvhServerProfile) => void;
   onSelectProfile: (id: string) => void;
   onDeleteProfile: (id: string) => void;
@@ -57,9 +63,15 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   accent,
   tvPreference,
   nativeIsTv,
+  bufferMs,
+  hardwareAcceleration,
+  playerEngine,
   onChangeTheme,
   onChangeAccent,
   onChangeTvPreference,
+  onChangeBufferMs,
+  onChangeHardwareAcceleration,
+  onChangePlayerEngine,
   onSaveProfile,
   onSelectProfile,
   onDeleteProfile,
@@ -486,6 +498,107 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 {opt.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Playback Engine & Buffer Settings */}
+        <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Reproductor Interno
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Motor de decodificación de vídeo en la app
+              </p>
+            </div>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+              {(
+                [
+                  { id: 'exoplayer', label: 'ExoPlayer (Media3)' },
+                  { id: 'web', label: 'Web / HLS.js' },
+                ] as { id: 'exoplayer' | 'web'; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangePlayerEngine(opt.id)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    playerEngine === opt.id
+                      ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Buffer de Red
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Retraso de precarga para estabilidad de stream
+              </p>
+            </div>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+              {(
+                [
+                  { ms: 500, label: '500 ms' },
+                  { ms: 1000, label: '1000 ms' },
+                  { ms: 2000, label: '2000 ms' },
+                ] as { ms: number; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.ms}
+                  type="button"
+                  onClick={() => onChangeBufferMs(opt.ms)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    bufferMs === opt.ms
+                      ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Aceleración por Hardware
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Decodificación acelerada por GPU
+              </p>
+            </div>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+              {(
+                [
+                  { id: 'automatic', label: 'Automático' },
+                  { id: 'enabled', label: 'Activado' },
+                  { id: 'disabled', label: 'Desactivado' },
+                ] as { id: 'automatic' | 'enabled' | 'disabled'; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeHardwareAcceleration(opt.id)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    hardwareAcceleration === opt.id
+                      ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
