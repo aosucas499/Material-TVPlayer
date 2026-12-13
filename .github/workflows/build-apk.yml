@@ -67,23 +67,30 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Subir APK a Artifacts
+      - name: Preparar APKs por arquitectura
+        run: |
+          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk TeloTV-arm64-v8a.apk
+          cp android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk TeloTV-armeabi-v7a.apk
+          ls -lh TeloTV-*.apk
+
+      - name: Subir APKs a Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TeloTV-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: TeloTV-debug-apks
+          path: |
+            TeloTV-arm64-v8a.apk
+            TeloTV-armeabi-v7a.apk
 
-      - name: Publicar APK en GitHub Releases
+      - name: Publicar APKs en GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk TeloTV.apk
           TAG="v1.0.${{ github.run_number }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" TeloTV.apk --clobber
+            gh release upload "$TAG" TeloTV-arm64-v8a.apk TeloTV-armeabi-v7a.apk --clobber
           else
-            gh release create "$TAG" TeloTV.apk \
+            gh release create "$TAG" TeloTV-arm64-v8a.apk TeloTV-armeabi-v7a.apk \
               --title "TeloTV $TAG" \
-              --notes "APK de TeloTV compilado automáticamente desde GitHub Actions." \
+              --notes "APKs de TeloTV optimizados por arquitectura: usa TeloTV-arm64-v8a.apk en móviles/TV modernos o TeloTV-armeabi-v7a.apk en televisores/cajas Android TV de 32 bits." \
               --latest
           fi

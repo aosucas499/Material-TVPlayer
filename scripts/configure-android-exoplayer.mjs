@@ -183,21 +183,47 @@ if (fs.existsSync(appGradlePath)) {
     }
   }
 
-  if (!appGradle.includes('libc++_shared.so')) {
-    const androidAnchor = 'android {';
-    const androidIdx = appGradle.indexOf(androidAnchor);
-    if (androidIdx !== -1) {
-      const packagingBlock = `
+  const androidAnchor = 'android {';
+  const androidIdx = appGradle.indexOf(androidAnchor);
+  if (androidIdx !== -1) {
+    if (!appGradle.includes('useLegacyPackaging')) {
+      if (appGradle.includes('libc++_shared.so')) {
+        appGradle = appGradle.replace(
+          "pickFirsts += ['**/libc++_shared.so']",
+          "useLegacyPackaging = true\n            pickFirsts += ['**/libc++_shared.so']"
+        );
+      } else {
+        const packagingBlock = `
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts += ['**/libc++_shared.so']
         }
     }
 `;
+        appGradle =
+          appGradle.slice(0, androidIdx + androidAnchor.length) +
+          packagingBlock +
+          appGradle.slice(androidIdx + androidAnchor.length);
+      }
+    }
+
+    if (!appGradle.includes('splits {')) {
+      const splitsBlock = `
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a'
+            universalApk false
+        }
+    }
+`;
+      const splitInsertIdx = appGradle.indexOf(androidAnchor) + androidAnchor.length;
       appGradle =
-        appGradle.slice(0, androidIdx + androidAnchor.length) +
-        packagingBlock +
-        appGradle.slice(androidIdx + androidAnchor.length);
+        appGradle.slice(0, splitInsertIdx) +
+        splitsBlock +
+        appGradle.slice(splitInsertIdx);
     }
   }
 

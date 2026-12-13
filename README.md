@@ -40,7 +40,9 @@
 ## Cómo instalar la app en Android / Android TV
 
 1. Ve a la pestaña **Releases** de este repositorio en GitHub.
-2. Descarga el archivo **`TeloTV.apk`** de la última versión disponible.
+2. Descarga el archivo correspondiente a tu dispositivo:
+   - **`TeloTV-arm64-v8a.apk`** *(recomendado)*: para casi todos los móviles actuales y Android TV modernos (64 bits).
+   - **`TeloTV-armeabi-v7a.apk`**: para televisores o Android TV Box antiguos de 32 bits.
 3. Ábrelo en tu móvil o televisor Android TV (permitiendo la instalación desde orígenes desconocidos si el sistema lo solicita).
 
 *(Cada cambio publicado en el repositorio genera automáticamente una nueva versión lista para descargar desde GitHub Releases y Actions).*
