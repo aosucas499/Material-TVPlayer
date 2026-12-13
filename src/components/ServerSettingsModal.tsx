@@ -653,7 +653,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
   if (!isModal) {
     return (
-      <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-5 sm:p-6">
+      <div className="w-full max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-5 sm:p-6 min-w-0 overflow-hidden">
         {content}
       </div>
     );
@@ -662,12 +662,12 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   return (
     <div
       data-tv-modal="true"
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-5 sm:p-6 shadow-2xl my-auto"
+        className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-5 sm:p-6 shadow-2xl my-auto"
       >
         {content}
       </div>

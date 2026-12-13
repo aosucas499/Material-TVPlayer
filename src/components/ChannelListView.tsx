@@ -131,14 +131,14 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
                 if (!customStreamUrl.trim()) return;
                 onTestPublicStream(customStreamUrl.trim(), 'Flujo personalizado');
               }}
-              className="flex gap-2"
+              className="flex flex-col sm:flex-row gap-2"
             >
               <input
                 type="url"
                 value={customStreamUrl}
                 onChange={(e) => setCustomStreamUrl(e.target.value)}
                 placeholder="https://.../stream.m3u8"
-                className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--m3-accent)]"
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--m3-accent)]"
               />
               <button
                 type="submit"
@@ -176,10 +176,10 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0 max-w-full">
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
+        <div className="relative flex-1 min-w-0 w-full max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
@@ -189,13 +189,13 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
             className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[var(--m3-accent)]"
           />
         </div>
-        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
           {filteredChannels.length} canales disponibles
         </div>
       </div>
 
       {/* Interactive Tag Filter Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain touch-pan-x max-w-full pb-1">
         <button
           type="button"
           onClick={() => setSelectedTag('all')}
@@ -300,7 +300,7 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
                     onPlayChannel(ch);
                   }
                 }}
-                className={`group rounded-2xl p-3.5 border transition-colors cursor-pointer flex items-center gap-3.5 ${
+                className={`group rounded-2xl p-3.5 border transition-colors cursor-pointer flex items-center gap-3.5 min-w-0 max-w-full overflow-hidden ${
                   isActive
                     ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)]'
                     : 'bg-white dark:bg-[#171A21] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'

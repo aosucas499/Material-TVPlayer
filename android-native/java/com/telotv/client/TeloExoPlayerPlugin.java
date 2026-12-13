@@ -798,7 +798,8 @@ public class TeloExoPlayerPlugin extends Plugin {
         Window window = activity.getWindow();
         if (window == null) return;
 
-        boolean immersive = fullscreenActive && !audioOnlyMode && !isInPipMode;
+        boolean hideSystemBars = !isInPipMode;
+        boolean isVideoFullscreen = fullscreenActive && !audioOnlyMode && !isInPipMode;
         boolean keepAwake = isAnyPlayerActive()
             && !audioOnlyMode
             && !isInPipMode
@@ -820,22 +821,22 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         WindowManager.LayoutParams lp = window.getAttributes();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            lp.layoutInDisplayCutoutMode = immersive
+            lp.layoutInDisplayCutoutMode = hideSystemBars
                 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
         }
-        lp.screenBrightness = (immersive && desiredBrightness >= 0f)
+        lp.screenBrightness = (isVideoFullscreen && desiredBrightness >= 0f)
             ? Math.max(0.05f, Math.min(1.0f, desiredBrightness))
             : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
         window.setAttributes(lp);
 
-        WindowCompat.setDecorFitsSystemWindows(window, !immersive);
+        WindowCompat.setDecorFitsSystemWindows(window, !hideSystemBars);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
             window,
             window.getDecorView()
         );
         if (controller != null) {
-            if (immersive) {
+            if (hideSystemBars) {
                 controller.setSystemBarsBehavior(
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 );
@@ -847,7 +848,7 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         if (isTvDevice()) {
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        } else if (immersive) {
+        } else if (isVideoFullscreen) {
             if ("portrait".equals(requestedOrientation)) {
                 activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
             } else if ("unspecified".equals(requestedOrientation)) {

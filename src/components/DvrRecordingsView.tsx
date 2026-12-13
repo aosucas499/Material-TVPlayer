@@ -185,9 +185,9 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+    <div className="space-y-5 min-w-0 max-w-full">
+      <div className="flex flex-wrap items-center justify-between gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain touch-pan-x max-w-full pb-0.5">
           {(
             [
               { id: 'finished', label: `Completadas (${finished.length})` },
@@ -311,7 +311,7 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
             return (
               <div
                 key={entry.uuid}
-                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5"
+                className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 min-w-0 max-w-full overflow-hidden"
               >
                 <div className="flex items-start sm:items-center gap-3 min-w-0">
                   <ChannelLogo profile={profile} channel={logoChannel} size="md" />
@@ -456,13 +456,13 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
       {showCreate && (
         <div
           data-tv-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
           onClick={() => setShowCreate(false)}
         >
           <form
             onSubmit={handleManualSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
@@ -507,8 +507,8 @@ export const DvrRecordingsView: React.FC<DvrRecordingsViewProps> = ({
                   className="w-full min-h-[44px] px-3 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="min-w-0">
                   <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                     Fecha y hora de inicio
                   </label>

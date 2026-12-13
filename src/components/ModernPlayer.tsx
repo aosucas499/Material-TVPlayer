@@ -2236,7 +2236,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
 
       {/* Compact Bottom Audio Bar */}
       {isAudioOnly && (
-        <div className="fixed bottom-[68px] md:bottom-4 inset-x-3 md:left-auto md:right-5 md:w-[460px] z-40 rounded-2xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#171A21]/95 backdrop-blur-xl shadow-2xl px-3 py-2 flex items-center gap-2.5">
+        <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-[calc(1rem+env(safe-area-inset-bottom))] inset-x-3 md:left-auto md:right-5 md:w-[460px] z-40 rounded-2xl border border-slate-200 dark:border-white/15 bg-white/95 dark:bg-[#171A21]/95 backdrop-blur-xl shadow-2xl px-3 py-2 flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => onSetMode('fullscreen')}

@@ -622,7 +622,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen text-slate-900 dark:text-slate-100 ${
+      className={`h-dvh w-full max-w-full overflow-hidden text-slate-900 dark:text-slate-100 ${
         isTvMode && !isNativeExoFullscreen ? 'tv-safe-shell flex gap-6' : 'flex flex-col'
       } ${
         isNativeExoFullscreen ? 'bg-transparent' : 'bg-slate-50 dark:bg-[#0F1115]'
@@ -632,8 +632,8 @@ export default function App() {
       {isTvMode && (
         <aside
           aria-label="Navegación principal"
-          className={`w-60 shrink-0 rounded-3xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#14171E]/95 p-4 flex flex-col justify-between gap-4 sticky top-[2.5vh] h-[calc(100vh-5vh)] ${
-            isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : ''
+          className={`w-60 shrink-0 rounded-3xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#14171E]/95 p-4 flex flex-col justify-between gap-4 h-full ${
+            isNativeExoFullscreen ? 'hidden' : ''
           }`}
         >
           <div className="space-y-4">
@@ -681,80 +681,89 @@ export default function App() {
         </aside>
       )}
 
-      {/* Three-Zone Top Bar (Desktop / Mobile) */}
+      {/* Three-Zone Fixed Top Bar (Desktop / Mobile) */}
       {!isTvMode && (
         <header
-          className={`sticky top-0 z-30 h-14 px-4 sm:px-6 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-8 ${
+          className={`shrink-0 z-30 border-b border-slate-200 dark:border-white/10 pt-[env(safe-area-inset-top)] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 ${
             isNativeExoFullscreen
-              ? 'bg-transparent border-transparent opacity-0 pointer-events-none'
-              : 'bg-white/85 dark:bg-[#0F1115]/85 backdrop-blur-xl'
+              ? 'hidden'
+              : 'bg-white/90 dark:bg-[#0F1115]/90 backdrop-blur-xl'
           }`}
         >
-          <a
-            href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              handleTabChange('channels');
-            }}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-          >
-            TeloTV
-          </a>
+          <div className="h-14 flex items-center justify-between gap-4 md:gap-8">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                handleTabChange('channels');
+              }}
+              className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            >
+              TeloTV
+            </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleTabChange(item.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
-                  activeTab === item.id
-                    ? 'text-slate-900 dark:text-white border-[var(--m3-accent)] font-semibold'
-                    : 'border-transparent hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
+              {navItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleTabChange(item.id)}
+                  className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 ${
+                    activeTab === item.id
+                      ? 'text-slate-900 dark:text-white border-[var(--m3-accent)] font-semibold'
+                      : 'border-transparent hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {isInstallable && !isInstalled ? (
-              <button
-                type="button"
-                onClick={install}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Instalar App
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowConnectModal(true)}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              >
-                <Server className="w-3.5 h-3.5" />
-                {activeProfile ? activeProfile.name : 'Conectar'}
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0 min-w-0">
+              {isInstallable && !isInstalled ? (
+                <button
+                  type="button"
+                  onClick={install}
+                  className="min-h-[38px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Instalar App
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowConnectModal(true)}
+                  className="min-h-[38px] max-w-[180px] sm:max-w-[240px] px-3.5 rounded-xl bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Server className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{activeProfile ? activeProfile.name : 'Conectar'}</span>
+                </button>
+              )}
+            </div>
           </div>
         </header>
       )}
 
-      {/* Main Content */}
+      {/* Main Scrollable Content Region */}
       <main
         className={
           isTvMode
-            ? 'flex-1 min-w-0 py-1 space-y-6'
-            : `flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-5 md:pb-8 space-y-6 ${
-                playback && playerMode === 'audio' ? 'pb-36' : 'pb-24'
-              }`
+            ? 'flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain py-1'
+            : 'flex-1 min-w-0 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y'
         }
       >
+        <div
+          className={
+            isTvMode
+              ? 'space-y-6 pb-4'
+              : `w-full max-w-7xl mx-auto pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 py-4 md:py-5 space-y-6 ${
+                  playback && playerMode === 'audio' ? 'pb-24 md:pb-24' : 'pb-6 md:pb-8'
+                }`
+          }
+        >
         {connectionError && (
           <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-rose-600 dark:text-rose-300">
-            <span>{connectionError}</span>
+            <span className="min-w-0 break-words">{connectionError}</span>
             <button
               type="button"
               onClick={() => setShowConnectModal(true)}
@@ -792,7 +801,7 @@ export default function App() {
           />
         )}
 
-        <div className={isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : ''}>
+        <div className={isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : 'min-w-0 max-w-full'}>
         {activeTab === 'channels' && (
           <ChannelListView
             profile={activeProfile}
@@ -899,37 +908,40 @@ export default function App() {
           />
         )}
         </div>
+        </div>
       </main>
 
-      {/* Mobile Bottom Navigation Bar */}
-      {!isTvMode && (
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white/95 dark:bg-[#13161D]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 grid grid-cols-5 items-center">
-          {navItems.map((item) => {
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleTabChange(item.id)}
-                className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
-                  isActive
-                    ? 'text-[var(--m3-accent)] font-semibold'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {item.icon}
-                <span className="text-[10px] tracking-tight truncate max-w-full px-1">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
+      {/* Mobile Anchored Bottom Navigation Bar */}
+      {!isTvMode && !isNativeExoFullscreen && (
+        <nav className="md:hidden shrink-0 z-40 bg-white/95 dark:bg-[#13161D]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+          <div className="h-14 grid grid-cols-5 items-center">
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleTabChange(item.id)}
+                  className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    isActive
+                      ? 'text-[var(--m3-accent)] font-semibold'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {item.icon}
+                  <span className="text-[10px] tracking-tight truncate max-w-full px-1">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       )}
 
       {/* Offline Indicator */}
       {!isOnline && (
-        <div className="fixed bottom-20 left-4 md:bottom-5 z-50 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-lg">
+        <div className="fixed bottom-[calc(4.25rem+env(safe-area-inset-bottom))] left-4 md:bottom-5 z-50 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-lg">
           <WifiOff className="w-4 h-4" />
           Sin conexión a internet
         </div>

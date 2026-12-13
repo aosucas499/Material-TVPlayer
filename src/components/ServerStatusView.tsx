@@ -18,13 +18,13 @@ export const ServerStatusView: React.FC<ServerStatusViewProps> = ({
   onRefresh,
 }) => {
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+    <div className="space-y-6 min-w-0 max-w-full">
+      <div className="flex items-center justify-between gap-3 min-w-0">
+        <div className="min-w-0">
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
             Estado del servidor TVHeadend
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400 break-words">
             {serverInfo
               ? `${serverInfo.name || 'TVHeadend'} · Versión ${serverInfo.sw_version || '—'} · API v${serverInfo.api_version || '—'}`
               : 'Conecta un servidor TVHeadend para inspeccionar sintonizadores y conexiones activas.'}
@@ -34,7 +34,7 @@ export const ServerStatusView: React.FC<ServerStatusViewProps> = ({
           type="button"
           onClick={onRefresh}
           aria-label="Actualizar estado"
-          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2"
+          className="min-h-[40px] px-3.5 rounded-xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-2 shrink-0 whitespace-nowrap"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           Actualizar

@@ -273,11 +273,11 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
   const hourMarks = useMemo(() => Array.from({ length: 24 }, (_, h) => h), []);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 min-w-0 max-w-full">
       {/* Mode Switcher + Day Selector + Search */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.06]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 min-w-0">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
+          <div className="inline-flex max-w-full items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-white/[0.06]">
             <button
               type="button"
               onClick={() => setViewMode('now_next')}
@@ -305,7 +305,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
           </div>
 
           {viewMode === 'timeline' && (
-            <div className="flex items-center gap-1.5 overflow-x-auto">
+            <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain touch-pan-x max-w-full pb-0.5">
               {[0, 1, 2, 3].map((offset) => {
                 const d = new Date();
                 d.setDate(d.getDate() + offset);
@@ -343,8 +343,8 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-1 lg:max-w-md">
-          <div className="relative flex-1">
+        <div className="flex items-center gap-2 flex-1 min-w-0 lg:max-w-md">
+          <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
@@ -542,10 +542,10 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
       {!(isLoading && events.length === 0) &&
         viewMode === 'timeline' &&
         eventsByChannel.size > 0 && (
-          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] overflow-hidden">
+          <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] overflow-hidden max-w-full">
             <div
               ref={timelineScrollRef}
-              className="overflow-auto max-h-[70vh] relative"
+              className="overflow-auto overscroll-contain touch-pan-x touch-pan-y max-h-[65dvh] relative"
             >
               <div className="inline-flex flex-col min-w-full relative">
                 {/* Sticky Top Time Ruler */}
@@ -717,12 +717,12 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
       {selectedEvent && (
         <div
           data-tv-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
           onClick={() => setSelectedEvent(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 space-y-4 shadow-2xl"
+            className="w-full sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 space-y-4 shadow-2xl"
           >
             <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto sm:hidden" />
             <div className="flex items-start justify-between gap-3">
