@@ -159,7 +159,7 @@ if (fs.existsSync(appGradlePath)) {
     implementation 'androidx.media3:media3-datasource-okhttp:1.8.0'
     implementation 'androidx.media3:media3-extractor:1.8.0'
     implementation 'io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0'
-    implementation 'org.videolan.android:libvlc-all:3.7.8'
+    implementation 'org.videolan.android:libvlc-all:3.6.5'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'io.github.rburgst:okhttp-digest:3.1.1'
 `;
@@ -173,7 +173,7 @@ if (fs.existsSync(appGradlePath)) {
     if (appGradle.includes('androidx.media3:media3-exoplayer')) {
       appGradle =
         appGradle.slice(0, idx + depsAnchor.length) +
-        `\n    implementation 'org.videolan.android:libvlc-all:3.7.8'\n` +
+        `\n    implementation 'org.videolan.android:libvlc-all:3.6.5'\n` +
         appGradle.slice(idx + depsAnchor.length);
     } else {
       appGradle =
