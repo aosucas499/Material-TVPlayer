@@ -1,4 +1,4 @@
-import type { StreamTrackItem } from '../types/tvh';
+import type { ExitBehavior, StreamTrackItem } from '../types/tvh';
 
 export interface ExoStateEvent {
   state: 'idle' | 'buffering' | 'ready' | 'ended';
@@ -81,6 +81,10 @@ interface TeloExoPlayerNativePlugin {
     volume?: number;
     isMuted?: boolean;
     forceCompatible?: boolean;
+    engine?: 'exoplayer' | 'vlc';
+    bufferMs?: number;
+    hardwareAcceleration?: string;
+    exitBehavior?: ExitBehavior;
   }): Promise<void>;
   setBounds(options: {
     x: number;
@@ -91,6 +95,7 @@ interface TeloExoPlayerNativePlugin {
   }): Promise<void>;
   setThemeBackdrop(options: { color: string }): Promise<void>;
   setAudioOnlyMode(options: { audioOnly: boolean; allowBackground: boolean }): Promise<void>;
+  setExitBehavior(options: { behavior: ExitBehavior }): Promise<void>;
   setPipAllowed(options: { allowed: boolean }): Promise<void>;
   enterPip(): Promise<void>;
   setChannelMeta(options: { title: string; subtitle: string }): Promise<void>;
@@ -144,8 +149,10 @@ export const nativeExoPlayer = {
     volume?: number;
     isMuted?: boolean;
     forceCompatible?: boolean;
+    engine?: 'exoplayer' | 'vlc';
     bufferMs?: number;
     hardwareAcceleration?: string;
+    exitBehavior?: ExitBehavior;
   }): Promise<void> {
     const plugin = getNativePlugin();
     if (!plugin) return;
@@ -174,6 +181,16 @@ export const nativeExoPlayer = {
     const plugin = getNativePlugin();
     if (!plugin) return;
     await plugin.setAudioOnlyMode({ audioOnly, allowBackground });
+  },
+
+  async setExitBehavior(behavior: ExitBehavior): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    try {
+      await plugin.setExitBehavior({ behavior });
+    } catch {
+      // Ignore if running older native plugin
+    }
   },
 
   async setPipAllowed(allowed: boolean): Promise<void> {

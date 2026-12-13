@@ -23,9 +23,6 @@ import {
   Settings2,
   SlidersHorizontal,
   Subtitles,
-  Sun,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { ChannelLogo } from './ChannelLogo';
@@ -44,6 +41,9 @@ import {
 } from '../services/nativeExoPlayer';
 import type {
   ActivePlayback,
+  ExitBehavior,
+  HardwareAccelMode,
+  PlayerEngine,
   StreamTelemetry,
   StreamTrackItem,
   TvhChannel,
@@ -62,8 +62,10 @@ interface ModernPlayerProps {
   nowPlayingMap: Map<string, TvhEpgEvent>;
   isTvMode?: boolean;
   bufferMs?: number;
-  hardwareAcceleration?: 'automatic' | 'enabled' | 'disabled';
-  playerEngine?: 'exoplayer' | 'web';
+  hardwareAcceleration?: HardwareAccelMode;
+  playerEngine?: PlayerEngine;
+  exitBehavior?: ExitBehavior;
+  onChangePlayerEngine?: (engine: PlayerEngine) => void;
   onHudVisibilityChange?: (open: boolean) => void;
   onSetMode: (mode: PlayerMode) => void;
   onToggleBackgroundAudio: () => void;
@@ -103,9 +105,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   channels,
   nowPlayingMap,
   isTvMode = false,
-  bufferMs = 500,
+  bufferMs = 0,
   hardwareAcceleration = 'automatic',
   playerEngine = 'exoplayer',
+  exitBehavior = 'pip',
+  onChangePlayerEngine,
   onHudVisibilityChange,
   onSetMode,
   onToggleBackgroundAudio,
@@ -113,7 +117,8 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   onSelectChannel,
   onSwitchProfile,
 }) => {
-  const useNativeExo = isExoPlayerAvailable() && playerEngine !== 'web';
+  const useNativeExo = isExoPlayerAvailable();
+  const activeNativeEngine: 'exoplayer' | 'vlc' = playerEngine === 'vlc' ? 'vlc' : 'exoplayer';
 
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -150,8 +155,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   } | null>(null);
   const [digitBuffer, setDigitBuffer] = useState('');
   const [orientationMode, setOrientationMode] = useState<'landscape' | 'portrait'>('landscape');
-  const [brightness, setBrightness] = useState<number | null>(null);
-  const [showMobileBrightness, setShowMobileBrightness] = useState(false);
+  const [brightness] = useState<number | null>(null);
   const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null);
   const triedAutoFallbackRef = useRef(false);
   const [retryState, setRetryState] = useState<{
@@ -165,7 +169,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const activeRawStreamUrl = retryState.rawUrlOverride ?? playback.rawStreamUrl;
 
   const [telemetry, setTelemetry] = useState<StreamTelemetry>({
-    engine: useNativeExo ? 'exoplayer' : 'idle',
+    engine: useNativeExo ? activeNativeEngine : 'idle',
     width: 0,
     height: 0,
     bitrateKbps: 0,
@@ -259,7 +263,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     };
   }, [playback.id, playback.streamUrl]);
 
-  // Sync native ExoPlayer fullscreen, orientation, brightness, audio-only mode & PiP
+  // Sync native player fullscreen, orientation, brightness, audio-only mode, exit policy & PiP
   useEffect(() => {
     if (!useNativeExo) return;
     const isAudioMode = playerMode === 'audio';
@@ -267,11 +271,20 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       .setFullscreen(!isAudioMode && !isInSystemPip, orientationMode)
       .catch(() => {});
     nativeExoPlayer.setAudioOnlyMode(isAudioMode, allowBackgroundAudio).catch(() => {});
+    nativeExoPlayer.setExitBehavior(exitBehavior).catch(() => {});
     nativeExoPlayer.setPipAllowed(!isAudioMode).catch(() => {});
     nativeExoPlayer
       .setScreenBrightness(!isAudioMode && !isInSystemPip && brightness !== null ? brightness : -1)
       .catch(() => {});
-  }, [useNativeExo, playerMode, allowBackgroundAudio, isInSystemPip, orientationMode, brightness]);
+  }, [
+    useNativeExo,
+    playerMode,
+    allowBackgroundAudio,
+    exitBehavior,
+    isInSystemPip,
+    orientationMode,
+    brightness,
+  ]);
 
   // Keep screen awake on web browsers via Screen Wake Lock API during fullscreen video playback
   useEffect(() => {
@@ -412,7 +425,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     setCurrentTime(0);
     setDuration(0);
     setTelemetry({
-      engine: 'exoplayer',
+      engine: activeNativeEngine,
       width: 0,
       height: 0,
       bitrateKbps: 0,
@@ -459,7 +472,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         }
         setTelemetry((prev) => ({
           ...prev,
-          engine: 'exoplayer',
+          engine: activeNativeEngine,
           width: data.width || prev.width,
           height: data.height || prev.height,
           bitrateKbps: data.bitrateKbps ?? prev.bitrateKbps,
@@ -489,7 +502,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
         setIsPlaying(false);
         setErrorMsg(
           data.message ||
-            'ExoPlayer no pudo abrir el stream. Verifica que TVHeadend esté accesible o prueba otro perfil.'
+            `${activeNativeEngine === 'vlc' ? 'VLC Interno' : 'ExoPlayer'} no pudo abrir el stream. Verifica que TVHeadend esté accesible o prueba otro perfil.`
         );
       });
       const h7 = await nativeExoPlayer.addListener<ExoPipEvent>('pipChanged', (data) => {
@@ -528,15 +541,19 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
             volume,
             isMuted,
             forceCompatible: retryState.forceCompatible,
+            engine: activeNativeEngine,
             bufferMs,
             hardwareAcceleration,
+            exitBehavior,
           });
           syncNativeBounds();
         } catch (err) {
           if (!disposed) {
             setIsBuffering(false);
             setErrorMsg(
-              err instanceof Error ? err.message : 'No se pudo iniciar ExoPlayer.'
+              err instanceof Error
+                ? err.message
+                : `No se pudo iniciar ${activeNativeEngine === 'vlc' ? 'VLC Interno' : 'ExoPlayer'}.`
             );
           }
         }
@@ -552,6 +569,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     useNativeExo,
+    activeNativeEngine,
+    bufferMs,
+    hardwareAcceleration,
     activeStreamUrl,
     retryState.attempt,
     retryState.forceCompatible,
@@ -1420,7 +1440,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                   <div className="flex items-center justify-between gap-4 text-slate-400">
                     <span>Motor</span>
                     <span className="text-white">
-                      {telemetry.engine === 'exoplayer' ? 'ExoPlayer (Media3)' : telemetry.engine}
+                      {telemetry.engine === 'exoplayer'
+                        ? 'ExoPlayer (Media3)'
+                        : telemetry.engine === 'vlc'
+                        ? 'VLC Interno (LibVLC)'
+                        : telemetry.engine}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-4 text-slate-400">
@@ -1590,20 +1614,22 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       <ArrowLeft className="w-4 h-4" />
                       <span>Volver</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={toggleOrientation}
-                      title={
-                        orientationMode === 'landscape'
-                          ? 'Cambiar a vertical'
-                          : 'Cambiar a horizontal'
-                      }
-                      aria-label="Girar orientación de pantalla"
-                      className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <RotateCw className="w-4 h-4" />
-                      <span className="hidden sm:inline">Girar</span>
-                    </button>
+                    {!isTvMode && (
+                      <button
+                        type="button"
+                        onClick={toggleOrientation}
+                        title={
+                          orientationMode === 'landscape'
+                            ? 'Cambiar a vertical'
+                            : 'Cambiar a horizontal'
+                        }
+                        aria-label="Girar orientación de pantalla"
+                        className="min-w-[44px] min-h-[44px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <RotateCw className="w-4 h-4" />
+                        <span className="hidden sm:inline">Girar</span>
+                      </button>
+                    )}
                     {!useNativeExo && (
                       <button
                         type="button"
@@ -1859,15 +1885,17 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                       <Settings2 className="w-4 h-4" />
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={cycleAspect}
-                      title={`Ajuste: ${aspectMode}`}
-                      aria-label="Cambiar ajuste de pantalla"
-                      className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
-                    >
-                      <SlidersHorizontal className="w-4 h-4" />
-                    </button>
+                    {!isTvMode && (
+                      <button
+                        type="button"
+                        onClick={cycleAspect}
+                        title={`Ajuste: ${aspectMode}`}
+                        aria-label="Cambiar ajuste de pantalla"
+                        className="min-w-[44px] min-h-[44px] rounded-xl text-slate-200 hover:bg-white/15 flex items-center justify-center"
+                      >
+                        <SlidersHorizontal className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1877,8 +1905,10 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                 <div
                   data-tv-modal="true"
                   onClick={(e) => e.stopPropagation()}
-                  className={`absolute bottom-24 right-3 sm:right-5 z-30 max-h-96 overflow-y-auto rounded-2xl bg-[#171A21]/95 backdrop-blur-xl border border-white/15 p-3 text-slate-100 shadow-2xl ${
-                    activePopover === 'channels' ? 'w-80 sm:w-96' : 'w-72'
+                  className={`absolute bottom-[5.25rem] right-3 sm:right-5 z-30 max-h-[calc(100dvh-6.25rem)] max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl bg-[#171A21]/95 backdrop-blur-xl border border-white/15 p-3 text-slate-100 shadow-2xl ${
+                    activePopover === 'channels'
+                      ? 'w-[min(24rem,calc(100vw-1.5rem))]'
+                      : 'w-[min(20rem,calc(100vw-1.5rem))]'
                   }`}
                 >
                   {activePopover === 'channels' && (
@@ -1893,6 +1923,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
                           <button
                             key={ch.uuid}
                             type="button"
+                            data-tv-autofocus={isSelected ? 'true' : undefined}
                             onClick={() => {
                               onSelectChannel(ch);
                               setActivePopover('none');
@@ -2018,29 +2049,65 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
 
                   {activePopover === 'settings' && (
                     <div className="space-y-3 text-xs">
+                      {useNativeExo && onChangePlayerEngine && (
+                        <div>
+                          <p className="font-semibold text-slate-400 mb-1.5">
+                            Reproductor interno
+                          </p>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(
+                              [
+                                { id: 'exoplayer', label: 'ExoPlayer' },
+                                { id: 'vlc', label: 'VLC Interno' },
+                              ] as { id: PlayerEngine; label: string }[]
+                            ).map((eng) => (
+                              <button
+                                key={eng.id}
+                                type="button"
+                                onClick={() => {
+                                  onChangePlayerEngine(eng.id);
+                                  setActivePopover('none');
+                                }}
+                                className={`min-h-[38px] px-2.5 py-2 rounded-xl font-medium text-center transition-colors ${
+                                  activeNativeEngine === eng.id
+                                    ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
+                                    : 'bg-white/10 hover:bg-white/15 text-slate-200'
+                                }`}
+                              >
+                                {eng.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
                       {playback.kind === 'channel' && (
                         <div>
                           <p className="font-semibold text-slate-400 mb-1.5">
                             Perfil TVHeadend
                           </p>
                           <div className="space-y-1">
-                            {TVH_STREAM_PROFILES.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  onSwitchProfile(p.id);
-                                  setActivePopover('none');
-                                }}
-                                className={`w-full text-left px-2.5 py-2 rounded-xl ${
-                                  playback.profileUsed === p.id
-                                    ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
-                                    : 'hover:bg-white/10'
-                                }`}
-                              >
-                                {p.label}
-                              </button>
-                            ))}
+                            {TVH_STREAM_PROFILES.map((p) => {
+                              const isSelected = playback.profileUsed === p.id;
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  data-tv-autofocus={isSelected ? 'true' : undefined}
+                                  onClick={() => {
+                                    onSwitchProfile(p.id);
+                                    setActivePopover('none');
+                                  }}
+                                  className={`w-full min-h-[38px] text-left px-2.5 py-2 rounded-xl whitespace-normal leading-snug ${
+                                    isSelected
+                                      ? 'bg-[var(--m3-accent)] text-[var(--m3-accent-contrast)] font-semibold'
+                                      : 'hover:bg-white/10 text-slate-200'
+                                  }`}
+                                >
+                                  {p.label}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       )}

@@ -146,8 +146,12 @@ export interface StreamTrackItem {
   trackIndex?: number;
 }
 
+export type PlayerEngine = 'exoplayer' | 'vlc' | 'web';
+export type HardwareAccelMode = 'automatic' | 'enabled' | 'disabled';
+export type ExitBehavior = 'pip' | 'background' | 'stop';
+
 export interface StreamTelemetry {
-  engine: 'exoplayer' | 'hls.js' | 'mpegts.js' | 'native' | 'idle';
+  engine: 'exoplayer' | 'vlc' | 'hls.js' | 'mpegts.js' | 'native' | 'idle';
   width: number;
   height: number;
   bitrateKbps: number;

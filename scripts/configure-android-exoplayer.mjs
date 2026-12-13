@@ -146,36 +146,63 @@ if (fs.existsSync(manifestPath)) {
   console.log('Patched AndroidManifest.xml with Android TV Leanback, PiP, cleartext LAN, and MediaPlayback foreground service');
 }
 
-// 4. Patch android/app/build.gradle with Media3 1.8.0 + NextLib FFmpeg + OkHttp Digest
+// 4. Patch android/app/build.gradle with Media3 1.8.0 + NextLib FFmpeg + LibVLC + OkHttp Digest
 const appGradlePath = path.join(androidAppDir, 'build.gradle');
 if (fs.existsSync(appGradlePath)) {
   let appGradle = fs.readFileSync(appGradlePath, 'utf8');
 
   const media3Deps = `
-    // TeloTV ExoPlayer (Media3 1.8.0 + NextLib FFmpeg AAC-LATM/AC3/MP2/EAC3 + OkHttp Digest Auth)
+    // TeloTV Dual Native Engines (Media3 1.8.0 + NextLib FFmpeg + LibVLC + OkHttp Digest Auth)
     implementation 'androidx.media3:media3-exoplayer:1.8.0'
     implementation 'androidx.media3:media3-exoplayer-hls:1.8.0'
     implementation 'androidx.media3:media3-ui:1.8.0'
     implementation 'androidx.media3:media3-datasource-okhttp:1.8.0'
     implementation 'androidx.media3:media3-extractor:1.8.0'
     implementation 'io.github.anilbeesetti:nextlib-media3ext:1.8.0-0.9.0'
+    implementation 'org.videolan.android:libvlc-all:3.7.8'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'io.github.rburgst:okhttp-digest:3.1.1'
 `;
 
-  if (!appGradle.includes('androidx.media3:media3-exoplayer')) {
+  if (!appGradle.includes('org.videolan.android:libvlc-all')) {
     const depsAnchor = 'dependencies {';
     const idx = appGradle.indexOf(depsAnchor);
     if (idx === -1) {
       throw new Error('Could not find dependencies block in android/app/build.gradle');
     }
-    appGradle =
-      appGradle.slice(0, idx + depsAnchor.length) +
-      media3Deps +
-      appGradle.slice(idx + depsAnchor.length);
-    fs.writeFileSync(appGradlePath, appGradle, 'utf8');
-    console.log('Injected Media3 ExoPlayer & FFmpeg dependencies into android/app/build.gradle');
+    if (appGradle.includes('androidx.media3:media3-exoplayer')) {
+      appGradle =
+        appGradle.slice(0, idx + depsAnchor.length) +
+        `\n    implementation 'org.videolan.android:libvlc-all:3.7.8'\n` +
+        appGradle.slice(idx + depsAnchor.length);
+    } else {
+      appGradle =
+        appGradle.slice(0, idx + depsAnchor.length) +
+        media3Deps +
+        appGradle.slice(idx + depsAnchor.length);
+    }
   }
+
+  if (!appGradle.includes('libc++_shared.so')) {
+    const androidAnchor = 'android {';
+    const androidIdx = appGradle.indexOf(androidAnchor);
+    if (androidIdx !== -1) {
+      const packagingBlock = `
+    packaging {
+        jniLibs {
+            pickFirsts += ['**/libc++_shared.so']
+        }
+    }
+`;
+      appGradle =
+        appGradle.slice(0, androidIdx + androidAnchor.length) +
+        packagingBlock +
+        appGradle.slice(androidIdx + androidAnchor.length);
+    }
+  }
+
+  fs.writeFileSync(appGradlePath, appGradle, 'utf8');
+  console.log('Injected Media3 ExoPlayer, LibVLC & FFmpeg dependencies into android/app/build.gradle');
 }
 
 // 5. Ensure mavenCentral() & google() exist in android/build.gradle

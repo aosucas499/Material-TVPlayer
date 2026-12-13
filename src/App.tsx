@@ -44,6 +44,9 @@ import {
 import type {
   AccentPalette,
   ActivePlayback,
+  ExitBehavior,
+  HardwareAccelMode,
+  PlayerEngine,
   ThemeMode,
   TvhAutoRec,
   TvhChannel,
@@ -132,15 +135,15 @@ export default function App() {
   const [bufferMs, setBufferMsState] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('telotv_buffer_ms_v1');
-      if (saved) {
+      if (saved !== null) {
         const n = Number(saved);
-        if (n >= 100) return n;
+        if (n === 0 || n === 1500 || n === 3000 || n === 5000) return n;
       }
     } catch {}
-    return 500;
+    return 0;
   });
 
-  const [hardwareAcceleration, setHwAccelState] = useState<'automatic' | 'enabled' | 'disabled'>(() => {
+  const [hardwareAcceleration, setHwAccelState] = useState<HardwareAccelMode>(() => {
     try {
       const saved = localStorage.getItem('telotv_hw_accel_v1');
       if (saved === 'automatic' || saved === 'enabled' || saved === 'disabled') return saved;
@@ -148,12 +151,23 @@ export default function App() {
     return 'automatic';
   });
 
-  const [playerEngine, setPlayerEngineState] = useState<'exoplayer' | 'web'>(() => {
+  const [playerEngine, setPlayerEngineState] = useState<PlayerEngine>(() => {
     try {
       const saved = localStorage.getItem('telotv_player_engine_v1');
-      if (saved === 'exoplayer' || saved === 'web') return saved;
+      if (saved === 'exoplayer' || saved === 'vlc') return saved;
+      if (saved === 'web') {
+        return isExoPlayerAvailable() ? 'exoplayer' : 'web';
+      }
     } catch {}
-    return 'exoplayer';
+    return isExoPlayerAvailable() ? 'exoplayer' : 'web';
+  });
+
+  const [exitBehavior, setExitBehaviorState] = useState<ExitBehavior>(() => {
+    try {
+      const saved = localStorage.getItem('telotv_exit_behavior_v1');
+      if (saved === 'pip' || saved === 'background' || saved === 'stop') return saved;
+    } catch {}
+    return 'pip';
   });
 
   const setBufferMs = (ms: number) => {
@@ -161,15 +175,34 @@ export default function App() {
     try { localStorage.setItem('telotv_buffer_ms_v1', String(ms)); } catch {}
   };
 
-  const setHardwareAcceleration = (val: 'automatic' | 'enabled' | 'disabled') => {
+  const setHardwareAcceleration = (val: HardwareAccelMode) => {
     setHwAccelState(val);
     try { localStorage.setItem('telotv_hw_accel_v1', val); } catch {}
   };
 
-  const setPlayerEngine = (engine: 'exoplayer' | 'web') => {
+  const setPlayerEngine = (engine: PlayerEngine) => {
     setPlayerEngineState(engine);
     try { localStorage.setItem('telotv_player_engine_v1', engine); } catch {}
   };
+
+  const setExitBehavior = (behavior: ExitBehavior) => {
+    setExitBehaviorState(behavior);
+    try { localStorage.setItem('telotv_exit_behavior_v1', behavior); } catch {}
+  };
+
+  useEffect(() => {
+    try {
+      if (nativeIsTv && !localStorage.getItem('telotv_exit_behavior_v1')) {
+        setExitBehaviorState('stop');
+      }
+    } catch {}
+  }, [nativeIsTv]);
+
+  useEffect(() => {
+    if (isExoPlayerAvailable()) {
+      nativeExoPlayer.setExitBehavior(exitBehavior).catch(() => {});
+    }
+  }, [exitBehavior]);
 
   const isNativeExoFullscreen = Boolean(
     playback && playerMode === 'fullscreen' && isExoPlayerAvailable()
@@ -745,6 +778,8 @@ export default function App() {
             bufferMs={bufferMs}
             hardwareAcceleration={hardwareAcceleration}
             playerEngine={playerEngine}
+            exitBehavior={exitBehavior}
+            onChangePlayerEngine={setPlayerEngine}
             onHudVisibilityChange={setPlayerUiOpen}
             onSetMode={setPlayerMode}
             onToggleBackgroundAudio={() => setAllowBackgroundAudio((b) => !b)}
@@ -850,12 +885,14 @@ export default function App() {
             bufferMs={bufferMs}
             hardwareAcceleration={hardwareAcceleration}
             playerEngine={playerEngine}
+            exitBehavior={exitBehavior}
             onChangeTheme={setTheme}
             onChangeAccent={setAccent}
             onChangeTvPreference={setTvPreference}
             onChangeBufferMs={setBufferMs}
             onChangeHardwareAcceleration={setHardwareAcceleration}
             onChangePlayerEngine={setPlayerEngine}
+            onChangeExitBehavior={setExitBehavior}
             onSaveProfile={handleSaveProfile}
             onSelectProfile={handleSelectProfile}
             onDeleteProfile={handleDeleteProfile}
@@ -910,12 +947,14 @@ export default function App() {
           bufferMs={bufferMs}
           hardwareAcceleration={hardwareAcceleration}
           playerEngine={playerEngine}
+          exitBehavior={exitBehavior}
           onChangeTheme={setTheme}
           onChangeAccent={setAccent}
           onChangeTvPreference={setTvPreference}
           onChangeBufferMs={setBufferMs}
           onChangeHardwareAcceleration={setHardwareAcceleration}
           onChangePlayerEngine={setPlayerEngine}
+          onChangeExitBehavior={setExitBehavior}
           onSaveProfile={handleSaveProfile}
           onSelectProfile={handleSelectProfile}
           onDeleteProfile={handleDeleteProfile}

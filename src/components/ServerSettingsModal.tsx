@@ -21,6 +21,9 @@ import {
 import type {
   AccentPalette,
   ConnectionMode,
+  ExitBehavior,
+  HardwareAccelMode,
+  PlayerEngine,
   ThemeMode,
   TvhServerProfile,
 } from '../types/tvh';
@@ -33,14 +36,16 @@ interface ServerSettingsModalProps {
   tvPreference: TvModePreference;
   nativeIsTv: boolean;
   bufferMs: number;
-  hardwareAcceleration: 'automatic' | 'enabled' | 'disabled';
-  playerEngine: 'exoplayer' | 'web';
+  hardwareAcceleration: HardwareAccelMode;
+  playerEngine: PlayerEngine;
+  exitBehavior: ExitBehavior;
   onChangeTheme: (t: ThemeMode) => void;
   onChangeAccent: (a: AccentPalette) => void;
   onChangeTvPreference: (pref: TvModePreference) => void;
   onChangeBufferMs: (ms: number) => void;
-  onChangeHardwareAcceleration: (val: 'automatic' | 'enabled' | 'disabled') => void;
-  onChangePlayerEngine: (engine: 'exoplayer' | 'web') => void;
+  onChangeHardwareAcceleration: (val: HardwareAccelMode) => void;
+  onChangePlayerEngine: (engine: PlayerEngine) => void;
+  onChangeExitBehavior: (behavior: ExitBehavior) => void;
   onSaveProfile: (profile: TvhServerProfile) => void;
   onSelectProfile: (id: string) => void;
   onDeleteProfile: (id: string) => void;
@@ -66,12 +71,14 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   bufferMs,
   hardwareAcceleration,
   playerEngine,
+  exitBehavior,
   onChangeTheme,
   onChangeAccent,
   onChangeTvPreference,
   onChangeBufferMs,
   onChangeHardwareAcceleration,
   onChangePlayerEngine,
+  onChangeExitBehavior,
   onSaveProfile,
   onSelectProfile,
   onDeleteProfile,
@@ -202,11 +209,11 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               Añadir servidor
             </button>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pr-1">
             {profiles.map((p) => (
               <div
                 key={p.id}
-                className={`flex items-center gap-1 rounded-xl border px-3 py-2 text-xs ${
+                className={`flex items-center gap-1.5 max-w-full rounded-xl border px-3 py-2 text-xs ${
                   p.id === activeProfileId
                     ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)] text-slate-900 dark:text-white font-semibold'
                     : 'bg-slate-100 dark:bg-[#101319] border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300'
@@ -218,15 +225,15 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                     onSelectProfile(p.id);
                     loadIntoForm(p);
                   }}
-                  className="flex items-center gap-1.5"
+                  className="flex items-center gap-1.5 min-w-0"
                 >
-                  <Server className="w-3.5 h-3.5" />
-                  <span>{p.name}</span>
+                  <Server className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{p.name}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => loadIntoForm(p)}
-                  className="ml-1 text-[11px] opacity-70 hover:opacity-100 underline"
+                  className="ml-1 text-[11px] opacity-70 hover:opacity-100 underline shrink-0"
                 >
                   Editar
                 </button>
@@ -234,7 +241,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                   type="button"
                   onClick={() => onDeleteProfile(p.id)}
                   aria-label={`Eliminar ${p.name}`}
-                  className="ml-1 text-rose-500 hover:text-rose-400"
+                  className="ml-1 text-rose-500 hover:text-rose-400 shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -501,37 +508,42 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
           </div>
         </div>
 
-        {/* Playback Engine & Buffer Settings */}
-        <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-3">
+        {/* Playback Engine, Buffer & Exit Lifecycle Settings */}
+        <div className="pt-3 border-t border-slate-200/80 dark:border-white/10 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
                 Reproductor Interno
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Motor de decodificación de vídeo en la app
+                {inNativeApk
+                  ? 'Motor nativo integrado para canales y grabaciones'
+                  : 'Motor Android (el navegador web usa HLS/MPEG-TS automáticamente)'}
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
               {(
                 [
                   { id: 'exoplayer', label: 'ExoPlayer (Media3)' },
-                  { id: 'web', label: 'Web / HLS.js' },
-                ] as { id: 'exoplayer' | 'web'; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onChangePlayerEngine(opt.id)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
-                    playerEngine === opt.id
-                      ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+                  { id: 'vlc', label: 'VLC Interno (LibVLC)' },
+                ] as { id: PlayerEngine; label: string }[]
+              ).map((opt) => {
+                const isSelected = playerEngine === opt.id || (playerEngine === 'web' && opt.id === 'exoplayer');
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangePlayerEngine(opt.id)}
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -541,15 +553,16 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 Buffer de Red
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Retraso de precarga para estabilidad de stream
+                Precarga segura para evitar cortes y desincronización A/V
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
               {(
                 [
-                  { ms: 500, label: '500 ms' },
-                  { ms: 1000, label: '1000 ms' },
-                  { ms: 2000, label: '2000 ms' },
+                  { ms: 0, label: 'Automático' },
+                  { ms: 1500, label: '1500 ms' },
+                  { ms: 3000, label: '3000 ms' },
+                  { ms: 5000, label: '5000 ms' },
                 ] as { ms: number; label: string }[]
               ).map((opt) => (
                 <button
@@ -577,13 +590,13 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
                 Decodificación acelerada por GPU
               </p>
             </div>
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
               {(
                 [
                   { id: 'automatic', label: 'Automático' },
                   { id: 'enabled', label: 'Activado' },
                   { id: 'disabled', label: 'Desactivado' },
-                ] as { id: 'automatic' | 'enabled' | 'disabled'; label: string }[]
+                ] as { id: HardwareAccelMode; label: string }[]
               ).map((opt) => (
                 <button
                   key={opt.id}
@@ -600,6 +613,39 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
               ))}
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Al salir de la app
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Acción al pulsar Inicio o cambiar de app reproduciendo
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#0F1115] border border-slate-200 dark:border-white/10">
+              {(
+                [
+                  { id: 'background', label: '2º plano' },
+                  { id: 'pip', label: 'PiP' },
+                  { id: 'stop', label: 'Detener' },
+                ] as { id: ExitBehavior; label: string }[]
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeExitBehavior(opt.id)}
+                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap ${
+                    exitBehavior === opt.id
+                      ? 'bg-white dark:bg-[#1E232D] text-slate-900 dark:text-white shadow-sm font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -607,7 +653,7 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
 
   if (!isModal) {
     return (
-      <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-6">
+      <div className="max-w-2xl rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-5 sm:p-6">
         {content}
       </div>
     );
@@ -616,12 +662,12 @@ export const ServerSettingsModal: React.FC<ServerSettingsModalProps> = ({
   return (
     <div
       data-tv-modal="true"
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-6 shadow-2xl my-auto"
+        className="w-full max-w-xl max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-3xl bg-white dark:bg-[#171A21] border border-slate-200 dark:border-white/10 p-5 sm:p-6 shadow-2xl my-auto"
       >
         {content}
       </div>
