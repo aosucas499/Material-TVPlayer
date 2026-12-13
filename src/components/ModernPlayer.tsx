@@ -198,6 +198,11 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     };
   }, [channels, playback]);
 
+  const nowPlayingMapRef = useRef(nowPlayingMap);
+  nowPlayingMapRef.current = nowPlayingMap;
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+
   const currentEvent = playback.channelUuid
     ? nowPlayingMap.get(playback.channelUuid)
     : undefined;
@@ -218,7 +223,7 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
   const showZapBannerForChannel = useCallback(
     (ch: TvhChannel) => {
       if (zapBannerTimerRef.current) window.clearTimeout(zapBannerTimerRef.current);
-      const ev = nowPlayingMap.get(ch.uuid);
+      const ev = nowPlayingMapRef.current.get(ch.uuid);
       setZapBanner({
         number: ch.number,
         title: ch.name,
@@ -226,9 +231,9 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
       });
       zapBannerTimerRef.current = window.setTimeout(() => {
         setZapBanner(null);
-      }, 2400);
+      }, 2600);
     },
-    [nowPlayingMap]
+    []
   );
 
   // Notify parent when player HUD, popover, or error modal is open so TV D-Pad switches between zapping and UI navigation
@@ -250,18 +255,50 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     return () => window.clearTimeout(timer);
   }, [isTvMode, playerMode, showHud, activePopover, errorMsg]);
 
-  // Keep controls hidden initially on channel open per user preference (tap screen to reveal)
+  // Clear timers strictly on player unmount so channel switches never cancel active zapBanner timers
   useEffect(() => {
-    setShowHud(false);
-    setActivePopover('none');
-    triedAutoFallbackRef.current = false;
-    setRetryState({ forceCompatible: false, attempt: 0 });
     return () => {
       if (hudTimerRef.current) window.clearTimeout(hudTimerRef.current);
       if (zapBannerTimerRef.current) window.clearTimeout(zapBannerTimerRef.current);
       if (digitTimerRef.current) window.clearTimeout(digitTimerRef.current);
     };
+  }, []);
+
+  // Keep controls hidden initially on channel open and show current channel zapBanner briefly
+  useEffect(() => {
+    setShowHud(false);
+    setActivePopover('none');
+    triedAutoFallbackRef.current = false;
+    setRetryState({ forceCompatible: false, attempt: 0 });
+
+    const current = playbackRef.current;
+    if (zapBannerTimerRef.current) {
+      window.clearTimeout(zapBannerTimerRef.current);
+      zapBannerTimerRef.current = null;
+    }
+    if (current.kind === 'channel') {
+      const ev = current.channelUuid
+        ? nowPlayingMapRef.current.get(current.channelUuid)
+        : undefined;
+      setZapBanner({
+        number: current.channelNumber,
+        title: current.title,
+        subtitle: ev?.title || current.subtitle || 'Emisión en directo',
+      });
+      zapBannerTimerRef.current = window.setTimeout(() => {
+        setZapBanner(null);
+        zapBannerTimerRef.current = null;
+      }, 2600);
+    } else {
+      setZapBanner(null);
+    }
   }, [playback.id, playback.streamUrl]);
+
+  useEffect(() => {
+    if (playerMode === 'audio') {
+      setZapBanner(null);
+    }
+  }, [playerMode]);
 
   // Sync native player fullscreen, orientation, brightness, audio-only mode, exit policy & PiP
   useEffect(() => {
