@@ -1020,6 +1020,15 @@ public class TeloExoPlayerPlugin extends Plugin {
             } catch (Exception ignored) {
             }
 
+            if (vlcBuffering && !vlcPaused && vlcPlayer.isPlaying()) {
+                vlcBuffering = false;
+                vlcPlaying = true;
+                emitVlcState("ready", true);
+                JSObject playEvt = new JSObject();
+                playEvt.put("isPlaying", true);
+                notifyListeners("playingChanged", playEvt);
+            }
+
             double bufSec = currentBufferMs > 0 ? currentBufferMs / 1000.0 : 1.5;
             JSObject data = new JSObject();
             data.put("currentTimeSec", posMs > 0 ? posMs / 1000.0 : 0);
@@ -1365,9 +1374,29 @@ public class TeloExoPlayerPlugin extends Plugin {
                         emitVlcState("buffering", false);
                         break;
                     case MediaPlayer.Event.Buffering:
-                        vlcBuffering = bufferingPct < 100f;
-                        if (vlcBuffering) {
+                        if (bufferingPct >= 100f) {
+                            vlcBuffering = false;
+                            boolean playingNow = vlcPlaying || (!vlcPaused && vlcPlayer.isPlaying());
+                            vlcPlaying = playingNow;
+                            emitVlcState("ready", playingNow);
+                            if (playingNow) {
+                                JSObject playEvt = new JSObject();
+                                playEvt.put("isPlaying", true);
+                                notifyListeners("playingChanged", playEvt);
+                            }
+                        } else if (!vlcPlaying || bufferingPct < 5f) {
+                            vlcBuffering = true;
                             emitVlcState("buffering", vlcPlaying);
+                        }
+                        break;
+                    case MediaPlayer.Event.TimeChanged:
+                        if (vlcBuffering && !vlcPaused && vlcPlayer.isPlaying()) {
+                            vlcBuffering = false;
+                            vlcPlaying = true;
+                            emitVlcState("ready", true);
+                            JSObject timePlayEvt = new JSObject();
+                            timePlayEvt.put("isPlaying", true);
+                            notifyListeners("playingChanged", timePlayEvt);
                         }
                         break;
                     case MediaPlayer.Event.Playing:
@@ -1393,6 +1422,7 @@ public class TeloExoPlayerPlugin extends Plugin {
                     case MediaPlayer.Event.Paused:
                         vlcPlaying = false;
                         vlcPaused = true;
+                        vlcBuffering = false;
                         emitVlcState("ready", false);
                         JSObject pauseEvt = new JSObject();
                         pauseEvt.put("isPlaying", false);
@@ -1420,6 +1450,11 @@ public class TeloExoPlayerPlugin extends Plugin {
                                 notifyListeners("videoSize", vs);
                             }
                         } catch (Exception ignored) {
+                        }
+                        if (vlcBuffering && !vlcPaused && vlcPlayer.isPlaying()) {
+                            vlcBuffering = false;
+                            vlcPlaying = true;
+                            emitVlcState("ready", true);
                         }
                         emitVlcTracks();
                         break;
