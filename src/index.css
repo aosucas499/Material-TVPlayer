@@ -136,7 +136,7 @@ h3,
 .tv-mode [tabindex="0"]:focus {
   outline: 3px solid var(--m3-accent) !important;
   outline-offset: 2px !important;
-  box-shadow: 0 0 0 6px var(--m3-accent-soft), 0 12px 24px -8px rgba(0, 0, 0, 0.45) !important;
+  box-shadow: none !important;
   position: relative;
   z-index: 15;
 }
@@ -145,3 +145,55 @@ h3,
   padding: 2.5vh 3vw;
 }
 
+/* High-FPS Android TV profile: eliminate costly blur/shadow/transition compositing */
+.tv-mode [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.tv-mode .shadow-2xl,
+.tv-mode .shadow-xl,
+.tv-mode .shadow-lg,
+.tv-mode .shadow-md,
+.tv-mode .shadow-sm {
+  box-shadow: none !important;
+}
+
+.tv-mode .transition-colors,
+.tv-mode .transition-all,
+.tv-mode .transition-opacity,
+.tv-mode .transition-transform {
+  transition: none !important;
+}
+
+.tv-mode .animate-pulse {
+  animation: none !important;
+}
+
+.tv-mode .bg-black\/60,
+.tv-mode .bg-black\/50 {
+  background-color: rgba(10, 12, 16, 0.9) !important;
+}
+
+.tv-mode .bg-black\/45 {
+  background-color: rgba(10, 12, 16, 0.84) !important;
+}
+
+.tv-mode .bg-slate-900\/80 {
+  background-color: rgba(15, 23, 42, 0.96) !important;
+}
+
+.tv-content-visibility {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+}
+
+.tv-epg-card-visibility {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 156px;
+}
+
+.tv-epg-row-visibility {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}

@@ -241,7 +241,7 @@ export function useTvDpadNavigation(options: {
         const target =
           scope.querySelector<HTMLElement>('[data-tv-autofocus="true"]') || candidates[0];
         target?.focus();
-        target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
         return;
       }
 
@@ -268,7 +268,7 @@ export function useTvDpadNavigation(options: {
       if (next) {
         e.preventDefault();
         next.focus();
-        next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+        next.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
       }
     };
 

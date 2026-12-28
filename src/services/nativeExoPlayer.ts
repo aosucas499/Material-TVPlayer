@@ -117,6 +117,7 @@ interface TeloExoPlayerNativePlugin {
   openExternalVideo(options: { url: string; title?: string }): Promise<void>;
   getDeviceCapabilities(): Promise<DeviceCapabilities>;
   setUiOverlayOpen(options: { open: boolean }): Promise<void>;
+  setStatsEnabled(options: { enabled: boolean }): Promise<void>;
   stop(): Promise<void>;
   addListener(
     eventName: string,
@@ -310,6 +311,16 @@ export const nativeExoPlayer = {
     if (!plugin) return;
     try {
       await plugin.setUiOverlayOpen({ open });
+    } catch {
+      // Ignore if running older native plugin
+    }
+  },
+
+  async setStatsEnabled(enabled: boolean): Promise<void> {
+    const plugin = getNativePlugin();
+    if (!plugin) return;
+    try {
+      await plugin.setStatsEnabled({ enabled });
     } catch {
       // Ignore if running older native plugin
     }

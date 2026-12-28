@@ -168,12 +168,33 @@ public class TeloExoPlayerPlugin extends Plugin {
     private double lastBoundH = 0;
     private boolean lastBoundVisible = true;
 
+    private boolean statsEnabled = false;
+
     private final Runnable statsRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isAnyPlayerActive()) {
+            if (statsEnabled && isAnyPlayerActive()) {
                 emitStats();
                 mainHandler.postDelayed(this, 1000);
+            }
+        }
+    };
+
+    private final Runnable vlcBufferingWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (vlcPlayer == null) return;
+            if (vlcBuffering && !vlcPaused && vlcPlayer.isPlaying()) {
+                vlcBuffering = false;
+                vlcPlaying = true;
+                emitVlcState("ready", true);
+                JSObject playEvt = new JSObject();
+                playEvt.put("isPlaying", true);
+                notifyListeners("playingChanged", playEvt);
+                return;
+            }
+            if (vlcBuffering) {
+                mainHandler.postDelayed(this, 600);
             }
         }
     };
@@ -371,6 +392,7 @@ public class TeloExoPlayerPlugin extends Plugin {
     }
 
     private void releaseVlcOnly() {
+        mainHandler.removeCallbacks(vlcBufferingWatchdog);
         vlcPlaying = false;
         vlcBuffering = false;
         vlcPaused = false;
@@ -866,21 +888,26 @@ public class TeloExoPlayerPlugin extends Plugin {
         if (activeView == null || isInPipMode) return;
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
 
+        if (audioOnlyMode) {
+            if (playerView != null) {
+                playerView.setVisibility(View.GONE);
+            }
+            if (vlcVideoLayout != null) {
+                vlcVideoLayout.setVisibility(View.GONE);
+            }
+            if (backdropContainer != null) {
+                backdropContainer.setVisibility(View.GONE);
+            }
+            syncWebViewBackground(webView, backdropColor);
+            activeView.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
+            return;
+        }
+
         if (playerView != null) {
             playerView.setVisibility("vlc".equals(currentEngine) ? View.GONE : View.VISIBLE);
         }
         if (vlcVideoLayout != null) {
             vlcVideoLayout.setVisibility("vlc".equals(currentEngine) ? View.VISIBLE : View.GONE);
-        }
-
-        if (audioOnlyMode) {
-            if (backdropContainer != null) {
-                backdropContainer.setVisibility(View.GONE);
-            }
-            syncWebViewBackground(webView, backdropColor);
-            activeView.setAlpha(0f);
-            activeView.setLayoutParams(new FrameLayout.LayoutParams(1, 1));
-            return;
         }
 
         if (backdropContainer != null) {
@@ -896,6 +923,7 @@ public class TeloExoPlayerPlugin extends Plugin {
             );
             activeView.setLayoutParams(lp);
             activeView.setAlpha(1f);
+            activeView.setVisibility(View.VISIBLE);
             return;
         }
 
@@ -910,7 +938,8 @@ public class TeloExoPlayerPlugin extends Plugin {
         lp.leftMargin = px;
         lp.topMargin = py;
         activeView.setLayoutParams(lp);
-        activeView.setAlpha(lastBoundVisible ? 1f : 0f);
+        activeView.setAlpha(1f);
+        activeView.setVisibility(lastBoundVisible ? View.VISIBLE : View.GONE);
     }
 
     private void syncForegroundService() {
@@ -1339,14 +1368,24 @@ public class TeloExoPlayerPlugin extends Plugin {
         releaseExoOnly();
         releaseVlcOnly();
 
-        int cacheMs = currentBufferMs <= 0 ? 1500 : currentBufferMs;
+        boolean onTv = isTvDevice();
+        int cacheMs = currentBufferMs <= 0 ? (onTv ? 1200 : 1500) : currentBufferMs;
         ArrayList<String> options = new ArrayList<>();
         options.add("--network-caching=" + cacheMs);
         options.add("--live-caching=" + cacheMs);
         options.add("--file-caching=" + cacheMs);
-        options.add("--deinterlace=1");
-        options.add("--deinterlace-mode=yadif");
+        options.add("--audio-time-stretch");
+        options.add("--ts-trust-pcr");
+        options.add("--drop-late-frames");
+        options.add("--skip-frames");
         options.add("--http-reconnect");
+        if (onTv) {
+            // Avoid CPU-heavy software yadif deinterlacing on Android TV boxes playing 1080i/576i pass streams
+            options.add("--deinterlace=0");
+            options.add("--avcodec-skiploopfilter=1");
+        } else {
+            options.add("--deinterlace=-1");
+        }
         if ("disabled".equalsIgnoreCase(currentHwAccel)) {
             options.add("--avcodec-hw=none");
         } else {
@@ -1355,7 +1394,8 @@ public class TeloExoPlayerPlugin extends Plugin {
 
         libVlc = new LibVLC(getContext(), options);
         vlcPlayer = new MediaPlayer(libVlc);
-        vlcPlayer.attachViews(vlcVideoLayout, null, true, true);
+        // Use SurfaceView (useTextureView = false) for direct hardware overlay composition and tight A/V sync
+        vlcPlayer.attachViews(vlcVideoLayout, null, true, false);
         applyVlcAspectMode(vlcAspectMode);
         vlcPlayer.setVolume(currentMuted ? 0 : Math.round(Math.max(0f, Math.min(1f, currentVolume)) * 100f));
 
@@ -1363,6 +1403,8 @@ public class TeloExoPlayerPlugin extends Plugin {
         vlcPlaying = false;
         vlcPaused = false;
         vlcTracksEmitted = false;
+        mainHandler.removeCallbacks(vlcBufferingWatchdog);
+        mainHandler.postDelayed(vlcBufferingWatchdog, 600);
 
         vlcPlayer.setEventListener(event -> {
             final int type = event.type;
@@ -1484,9 +1526,14 @@ public class TeloExoPlayerPlugin extends Plugin {
         }
         media.addOption(":network-caching=" + cacheMs);
         media.addOption(":live-caching=" + cacheMs);
-        media.addOption(":deinterlace=1");
-        media.addOption(":deinterlace-mode=yadif");
+        media.addOption(":audio-time-stretch");
+        media.addOption(":ts-trust-pcr");
+        media.addOption(":drop-late-frames");
+        media.addOption(":skip-frames");
         media.addOption(":http-user-agent=TeloTV-Android/1.0");
+        if (onTv) {
+            media.addOption(":deinterlace=0");
+        }
         vlcPlayer.setMedia(media);
         media.release();
         vlcPlayer.play();
@@ -1497,7 +1544,9 @@ public class TeloExoPlayerPlugin extends Plugin {
         syncForegroundService();
 
         mainHandler.removeCallbacks(statsRunnable);
-        mainHandler.postDelayed(statsRunnable, 1000);
+        if (statsEnabled) {
+            mainHandler.postDelayed(statsRunnable, 1000);
+        }
     }
 
     private void startPlaybackInternal(boolean preferSoftwareVideo) {
@@ -1520,7 +1569,9 @@ public class TeloExoPlayerPlugin extends Plugin {
         syncForegroundService();
 
         mainHandler.removeCallbacks(statsRunnable);
-        mainHandler.postDelayed(statsRunnable, 1000);
+        if (statsEnabled) {
+            mainHandler.postDelayed(statsRunnable, 1000);
+        }
     }
 
     @PluginMethod
@@ -1947,6 +1998,23 @@ public class TeloExoPlayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setStatsEnabled(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                statsEnabled = enabled;
+                mainHandler.removeCallbacks(statsRunnable);
+                if (enabled && isAnyPlayerActive()) {
+                    emitStats();
+                    mainHandler.postDelayed(statsRunnable, 1000);
+                }
+            });
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void stop(PluginCall call) {
         getActivity().runOnUiThread(this::releaseInternal);
         call.resolve();
@@ -1954,6 +2022,7 @@ public class TeloExoPlayerPlugin extends Plugin {
 
     private void releaseInternal() {
         mainHandler.removeCallbacks(statsRunnable);
+        mainHandler.removeCallbacks(vlcBufferingWatchdog);
         audioOnlyMode = false;
         isInPipMode = false;
         foregroundServiceRunning = false;
@@ -1972,6 +2041,12 @@ public class TeloExoPlayerPlugin extends Plugin {
         releaseExoOnly();
         releaseVlcOnly();
 
+        if (playerView != null) {
+            playerView.setVisibility(View.GONE);
+        }
+        if (vlcVideoLayout != null) {
+            vlcVideoLayout.setVisibility(View.GONE);
+        }
         if (backdropContainer != null) {
             backdropContainer.setVisibility(View.GONE);
         }

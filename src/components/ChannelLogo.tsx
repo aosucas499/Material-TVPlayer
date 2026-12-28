@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getDirectRenderableIconUrl, loadChannelPicon } from '../services/piconLoader';
 import type { TvhChannel, TvhServerProfile } from '../types/tvh';
 
@@ -9,12 +9,13 @@ interface ChannelLogoProps {
   className?: string;
 }
 
-export const ChannelLogo: React.FC<ChannelLogoProps> = ({
+const ChannelLogoInner: React.FC<ChannelLogoProps> = ({
   profile,
   channel,
   size = 'md',
   className = '',
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const immediateSrc = getDirectRenderableIconUrl(profile, channel);
   const [src, setSrc] = useState<string | undefined>(immediateSrc);
   const [failed, setFailed] = useState(false);
@@ -25,17 +26,43 @@ export const ChannelLogo: React.FC<ChannelLogoProps> = ({
     setSrc(syncSrc);
     setFailed(false);
 
-    if (!syncSrc) {
+    if (syncSrc) {
+      return () => {
+        active = false;
+      };
+    }
+
+    const triggerLoad = () => {
       loadChannelPicon(profile, channel).then((resolved) => {
         if (active && resolved) {
           setSrc(resolved);
           setFailed(false);
         }
       });
+    };
+
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      triggerLoad();
+      return () => {
+        active = false;
+      };
     }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          observer.disconnect();
+          triggerLoad();
+        }
+      },
+      { rootMargin: '240px' }
+    );
+    observer.observe(node);
 
     return () => {
       active = false;
+      observer.disconnect();
     };
   }, [profile, channel]);
 
@@ -55,6 +82,7 @@ export const ChannelLogo: React.FC<ChannelLogoProps> = ({
       .toUpperCase();
     return (
       <div
+        ref={containerRef}
         className={`${sizeClass} bg-slate-200/80 dark:bg-white/[0.06] border border-slate-300/60 dark:border-white/10 flex items-center justify-center shrink-0 ${className}`}
       >
         <span className="font-display font-bold text-slate-700 dark:text-slate-200 truncate">
@@ -66,11 +94,14 @@ export const ChannelLogo: React.FC<ChannelLogoProps> = ({
 
   return (
     <div
+      ref={containerRef}
       className={`${sizeClass} bg-slate-100 dark:bg-[#101319] border border-slate-200 dark:border-white/10 flex items-center justify-center shrink-0 overflow-hidden ${className}`}
     >
       <img
         src={src}
         alt={channel.name}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         className="max-w-full max-h-full object-contain"
@@ -78,3 +109,6 @@ export const ChannelLogo: React.FC<ChannelLogoProps> = ({
     </div>
   );
 };
+
+export const ChannelLogo = React.memo(ChannelLogoInner);
+

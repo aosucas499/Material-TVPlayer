@@ -413,7 +413,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                 return (
                   <div
                     key={channel.uuid}
-                    className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col gap-3"
+                    className="tv-epg-card-visibility rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#171A21] p-4 flex flex-col gap-3"
                   >
                     {/* Channel Header */}
                     <div className="flex items-center justify-between gap-3">
@@ -614,7 +614,7 @@ export const EpgGuideView: React.FC<EpgGuideViewProps> = ({
                   {timelineChannels.map((ch) => {
                     const chEvents = eventsByChannel.get(ch.uuid) || [];
                     return (
-                      <div key={ch.uuid} className="flex min-h-[72px]">
+                      <div key={ch.uuid} className="tv-epg-row-visibility flex min-h-[72px]">
                         {/* Sticky Left Channel Cell */}
                         <button
                           type="button"

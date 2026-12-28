@@ -33,6 +33,154 @@ interface ChannelListViewProps {
 }
 
 
+interface ChannelCardProps {
+  profile: TvhServerProfile | null;
+  channel: TvhChannel;
+  nowEv?: TvhEpgEvent;
+  nextEv?: TvhEpgEvent;
+  isActive: boolean;
+  isFav: boolean;
+  nowSec: number;
+  onPlayChannel: (channel: TvhChannel) => void;
+  onToggleFavorite: (channelUuid: string) => void;
+}
+
+const ChannelCard: React.FC<ChannelCardProps> = React.memo(
+  ({
+    profile,
+    channel: ch,
+    nowEv,
+    nextEv,
+    isActive,
+    isFav,
+    nowSec,
+    onPlayChannel,
+    onToggleFavorite,
+  }) => {
+    const progress = nowEv
+      ? Math.min(
+          100,
+          Math.max(
+            0,
+            ((nowSec - nowEv.start) / Math.max(1, nowEv.stop - nowEv.start)) * 100
+          )
+        )
+      : 0;
+
+    return (
+      <div
+        onClick={() => onPlayChannel(ch)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onPlayChannel(ch);
+          }
+        }}
+        className={`tv-content-visibility group rounded-2xl p-3.5 border transition-colors cursor-pointer flex items-center gap-3.5 min-w-0 max-w-full overflow-hidden ${
+          isActive
+            ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)]'
+            : 'bg-white dark:bg-[#171A21] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+        }`}
+      >
+        <ChannelLogo profile={profile} channel={ch} size="md" />
+
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs font-semibold text-[var(--m3-accent)] tabular-nums shrink-0">
+              {ch.number}
+            </span>
+            <span aria-hidden="true" className="text-slate-400 text-xs">
+              ·
+            </span>
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+              {ch.name}
+            </h3>
+            {isActive && (
+              <Radio className="w-3.5 h-3.5 text-[var(--m3-accent)] shrink-0 ml-auto" />
+            )}
+          </div>
+
+          {nowEv || nextEv ? (
+            <div className="space-y-1">
+              {nowEv && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-slate-700 dark:text-slate-200 truncate font-medium">
+                      {nowEv.title}
+                    </p>
+                    <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
+                      {new Date(nowEv.start * 1000).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}{' '}
+                      –{' '}
+                      {new Date(nowEv.stop * 1000).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                  <div className="h-1 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--m3-accent)]"
+                      style={{ width: `${progress}%` }}
+                    />
+                  </div>
+                </>
+              )}
+              {nextEv && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <span className="font-semibold text-slate-600 dark:text-slate-300">
+                    Después
+                  </span>
+                  {' · '}
+                  <span className="font-mono tabular-nums">
+                    {new Date(nextEv.start * 1000).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                    –
+                    {new Date(nextEv.stop * 1000).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  {' · '}
+                  {nextEv.title}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              {ch.groupTitle || 'Emisión en directo'}
+            </p>
+          )}
+        </div>
+
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => onToggleFavorite(ch.uuid)}
+            aria-label={isFav ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+            className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
+              isFav
+                ? 'text-amber-400 hover:bg-amber-400/10'
+                : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10'
+            }`}
+          >
+            <Star className={`w-4 h-4 ${isFav ? 'fill-amber-400' : ''}`} />
+          </button>
+        </div>
+      </div>
+    );
+  }
+);
+
 export const ChannelListView: React.FC<ChannelListViewProps> = ({
   profile,
   channels,
@@ -72,6 +220,8 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
       );
     });
   }, [channels, selectedTag, favorites, search, nowPlayingMap]);
+
+  const nowSec = Math.floor(Date.now() / 1000);
 
   if (!profile && channels.length === 0) {
     return (
@@ -270,135 +420,20 @@ export const ChannelListView: React.FC<ChannelListViewProps> = ({
       {/* Channel Grid */}
       {!isLoading && filteredChannels.length > 0 && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-          {filteredChannels.map((ch) => {
-            const nowEv = nowPlayingMap.get(ch.uuid);
-            const nextEv = nextPlayingMap.get(ch.uuid);
-            const isActive = activeChannelUuid === ch.uuid;
-            const isFav = favorites.has(ch.uuid);
-
-            const progress = nowEv
-              ? Math.min(
-                  100,
-                  Math.max(
-                    0,
-                    ((Date.now() / 1000 - nowEv.start) /
-                      Math.max(1, nowEv.stop - nowEv.start)) *
-                      100
-                  )
-                )
-              : 0;
-
-            return (
-              <div
-                key={ch.uuid}
-                onClick={() => onPlayChannel(ch)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onPlayChannel(ch);
-                  }
-                }}
-                className={`group rounded-2xl p-3.5 border transition-colors cursor-pointer flex items-center gap-3.5 min-w-0 max-w-full overflow-hidden ${
-                  isActive
-                    ? 'bg-[var(--m3-accent-soft)] border-[var(--m3-accent)]'
-                    : 'bg-white dark:bg-[#171A21] border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
-                }`}
-              >
-                <ChannelLogo profile={profile} channel={ch} size="md" />
-
-                <div className="flex-1 min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-[var(--m3-accent)] tabular-nums shrink-0">
-                      {ch.number}
-                    </span>
-                    <span aria-hidden="true" className="text-slate-400 text-xs">·</span>
-                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {ch.name}
-                    </h3>
-                    {isActive && (
-                      <Radio className="w-3.5 h-3.5 text-[var(--m3-accent)] shrink-0 ml-auto" />
-                    )}
-                  </div>
-
-                  {nowEv || nextEv ? (
-                    <div className="space-y-1">
-                      {nowEv && (
-                        <>
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs text-slate-700 dark:text-slate-200 truncate font-medium">
-                              {nowEv.title}
-                            </p>
-                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                              {new Date(nowEv.start * 1000).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}{' '}
-                              –{' '}
-                              {new Date(nowEv.stop * 1000).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
-                          </div>
-                          <div className="h-1 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                            <div
-                              className="h-full bg-[var(--m3-accent)]"
-                              style={{ width: `${progress}%` }}
-                            />
-                          </div>
-                        </>
-                      )}
-                      {nextEv && (
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          <span className="font-semibold text-slate-600 dark:text-slate-300">
-                            Después
-                          </span>
-                          {' · '}
-                          <span className="font-mono tabular-nums">
-                            {new Date(nextEv.start * 1000).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                            –
-                            {new Date(nextEv.stop * 1000).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </span>
-                          {' · '}
-                          {nextEv.title}
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {ch.groupTitle || 'Emisión en directo'}
-                    </p>
-                  )}
-                </div>
-
-                <div
-                  className="flex items-center gap-1 shrink-0"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onToggleFavorite(ch.uuid)}
-                    aria-label={isFav ? 'Quitar de favoritos' : 'Añadir a favoritos'}
-                    className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
-                      isFav
-                        ? 'text-amber-400 hover:bg-amber-400/10'
-                        : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10'
-                    }`}
-                  >
-                    <Star className={`w-4 h-4 ${isFav ? 'fill-amber-400' : ''}`} />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+          {filteredChannels.map((ch) => (
+            <ChannelCard
+              key={ch.uuid}
+              profile={profile}
+              channel={ch}
+              nowEv={nowPlayingMap.get(ch.uuid)}
+              nextEv={nextPlayingMap.get(ch.uuid)}
+              isActive={activeChannelUuid === ch.uuid}
+              isFav={favorites.has(ch.uuid)}
+              nowSec={nowSec}
+              onPlayChannel={onPlayChannel}
+              onToggleFavorite={onToggleFavorite}
+            />
+          ))}
         </div>
       )}
     </div>

@@ -801,7 +801,7 @@ export default function App() {
           />
         )}
 
-        <div className={isNativeExoFullscreen ? 'opacity-0 pointer-events-none' : 'min-w-0 max-w-full'}>
+        <div className={isNativeExoFullscreen ? 'hidden' : 'min-w-0 max-w-full'}>
         {activeTab === 'channels' && (
           <ChannelListView
             profile={activeProfile}

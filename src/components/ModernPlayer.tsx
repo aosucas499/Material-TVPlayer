@@ -323,6 +323,16 @@ export const ModernPlayer: React.FC<ModernPlayerProps> = ({
     brightness,
   ]);
 
+  // Only poll native telemetry across the JS bridge when stats overlay or VOD scrub bar is visible
+  useEffect(() => {
+    if (!useNativeExo) return;
+    const needed = Boolean(showStats || (!playback.isLive && showHud));
+    nativeExoPlayer.setStatsEnabled(needed).catch(() => {});
+    return () => {
+      nativeExoPlayer.setStatsEnabled(false).catch(() => {});
+    };
+  }, [useNativeExo, showStats, playback.isLive, showHud]);
+
   // Keep screen awake on web browsers via Screen Wake Lock API during fullscreen video playback
   useEffect(() => {
     if (useNativeExo || typeof navigator === 'undefined') return;
